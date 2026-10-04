@@ -44,6 +44,9 @@ from monitor_tab import MonitorTab  # noqa: E402
 
 APP_TITLE = "序章中控"
 
+# 官方交易窗口一次最多 20 格。双方背包再空，单笔也不超过这个数。
+TRADE_ONCE_MAX = 20
+
 # 自动分窗：每列最多 10 个，阶梯 80px；第 11 个起右移 1200px。一次最多 20 个。
 TILE_STEP_PX = 80
 TILE_COL_OFFSET_PX = 1200
@@ -2248,12 +2251,11 @@ class CentralControlApp:
                     self.root.after(0, paint)
                     return "full"
 
-            # 给出5/空格10→交5；给出5/空格3→交3；官方上限20
-            trade_limit = 20
-            n = min(n_a, empty_b, trade_limit)
+            # 给出5/空格10→交5；给出5/空格3→交3；双方再空也不超过官方 20 格
+            n = min(n_a, empty_b, TRADE_ONCE_MAX)
             lines.append(
                 "本轮交" + str(n) + "格 = min(给出" + str(n_a)
-                + ", 空格" + str(empty_b) + ", 上限20)"
+                + ", 空格" + str(empty_b) + ", 上限" + str(TRADE_ONCE_MAX) + ")"
             )
             self.root.after(0, paint)
             if n <= 0:
@@ -3163,11 +3165,12 @@ class CentralControlApp:
                     self.root.after(0, paint)
                     return "partial"
 
-            # 给出5/空格10 → 交5；给出5/空格3 → 交3；不会超过任何一侧
-            n = min(remaining, n_a, empty_b, 20)
+            # 给出5/空格10 → 交5；给出5/空格3 → 交3；双方再空也不超过官方 20 格
+            n = min(remaining, n_a, empty_b, TRADE_ONCE_MAX)
             lines.append(
                 "本轮交" + str(n) + "格 = min(剩余" + str(remaining)
-                + ", 给出" + str(n_a) + ", 空格" + str(empty_b) + ", 上限20)"
+                + ", 给出" + str(n_a) + ", 空格" + str(empty_b)
+                + ", 上限" + str(TRADE_ONCE_MAX) + ")"
             )
             self.root.after(0, paint)
             if n <= 0:

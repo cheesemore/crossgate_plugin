@@ -298,7 +298,6 @@ public static partial class SeqChapterTestUi
     private const int CrystalChallengeDungeonId = 101;
     private const int CrystalChallengeDefaultDifficulty = 2;
     private const int CrystalChallengeDifficultyMax = 6;
-    private const int CrystalChallengeCityFloor = 1000;
     private const int CrystalChallengeTeamSize = 5;
     private const long CrystalChallengeInfoWaitMs = 8000;
     private const long CrystalChallengeEnterWaitMs = 15000;
@@ -311,6 +310,24 @@ public static partial class SeqChapterTestUi
     private const int CrystalChallengeWaitTown = 5;
     /// <summary>回城后把各号非绑定初级水晶石存超银，再查次数。</summary>
     private const int CrystalChallengeStore = 6;
+    private const int CrystalChallengeWaitLogin = 7;
+    private const int CrystalChallengeWaitLine = 8;
+    private const int CrystalChallengeWalkGate = 9;
+    private const int CrystalChallengeWaitWarp = 10;
+    private const int CrystalGateFloor = 33200;
+    private const int CrystalGateX = 117;
+    private const int CrystalGateY = 155;
+    private const int CrystalDungeonFloor = 33212;
+    private const long CrystalStepWaitMs = 1000;
+    private const long CrystalOpenWaitMs = 2000;
+    private static int _crystalLoginFromFloor;
+    private static long _crystalLoginLandMs;
+    private static bool _crystalRemainReady;
+    private static int _crystalRemain;
+    private static long _crystalNavAtMs;
+    private static bool _crystalLoginSent;
+    private static int _crystalWalkX = -1;
+    private static int _crystalWalkY = -1;
     private const string CrystalChallengeStoneKeyword = "初级水晶石";
     /// <summary>PROTO_ITEM_FLAG_DICE_PASS，界面文案「绑定道具」。</summary>
     private const int CrystalChallengeBindFlag = 0x10;
@@ -323,7 +340,6 @@ public static partial class SeqChapterTestUi
     private static int _crystalChallengeRound;
     private static int _crystalChallengeWins;
     private static long _crystalChallengeSinceMs;
-    private static bool _crystalChallengeFetchThenHeal;
     private static bool _crystalChallengePrevInBattle;
     private static bool _crystalChallengeSawForceQuit;
     private static object _crystalChallengeInfoSnap;
@@ -461,10 +477,10 @@ public static partial class SeqChapterTestUi
     private const int BrawlSignup = 7;
     private const int BrawlConfirm = 8;
     private const int BrawlWaitResult = 9;
-    private const int BrawlStandX = 43;
-    private const int BrawlStandY = 29;
-    private const int BrawlNpcX = 44;
-    private const int BrawlNpcY = 29;
+    private const int BrawlStandX = 39;
+    private const int BrawlStandY = 35;
+    private const int BrawlNpcX = 40;
+    private const int BrawlNpcY = 35;
     private const string BrawlNpcName = "大乱斗管理员";
     private const int BrawlStartFloor = 1000;
     /// <summary>报名成功后进入的大乱斗地图。</summary>
@@ -1279,6 +1295,8 @@ public static partial class SeqChapterTestUi
     private static long _tradeSecStartMs;
     private static string _tradeSecCode = "";
     private static string _tradeSecNote = "";
+    private static bool _tradeSecOpened;
+    private static bool _tradeSecInputEnded;
 
     // ----- 中控交易：超银取（按堆叠） -----
     // 堆叠 = 取出后每格最多几瓶；总上限 = 空格数 × 堆叠（如 5 空 × 20 = 最多取 100）
@@ -1565,7 +1583,7 @@ public static partial class SeqChapterTestUi
     private static readonly int[] BaptismPrepMissionIds =
         { Baptism1MissionId, Baptism2MissionId, Baptism4MissionId, Baptism5MissionId };
 
-    // ----- 魔物遗迹循环。先开 AI战斗+AI魔物。每轮：5人且队长非绑定金币≥10万 → 法兰治疗 → 回登入点 → 43100(131,48) → 43191(17,4) → 挑战。二层三层按记录点从近到远导航，走通记下起点终点，都走不通则暂停。存完改造图回到轮首。战败停止。 -----
+    // ----- 魔物遗迹循环。先开 AI战斗+AI魔物。每轮：5人且队长非绑定金币≥10万 → 法兰治疗 → 回登入点 → 43100(147,151) → 43186(15,5) → 挑战。二层三层按记录点从近到远导航，走通记下起点终点，都走不通则暂停。存完改造图回到轮首。战败停止。 -----
     private static bool _relicActive;
     private static int _relicPhase;
     private static int _relicStageIndex;
@@ -1696,11 +1714,11 @@ public static partial class SeqChapterTestUi
     private const int RelicBankMaxFails = 5;
     /// <summary>回登入点后的城，以及门口切过去的挑战图。</summary>
     private const int RelicLoginFloor = 43100;
-    private const int RelicLoginX = 131;
-    private const int RelicLoginY = 48;
-    private const int RelicDoorFloor = 43191;
-    private const int RelicDoorX = 17;
-    private const int RelicDoorY = 4;
+    private const int RelicLoginX = 147;
+    private const int RelicLoginY = 151;
+    private const int RelicDoorFloor = 43186;
+    private const int RelicDoorX = 15;
+    private const int RelicDoorY = 5;
     private const long RelicSettleMs = 1000;
     private const int RelicPhasePrep = 19;
     private const int RelicPhaseHeal = 20;
@@ -1715,6 +1733,7 @@ public static partial class SeqChapterTestUi
     private const int RelicPhaseWalkDoor = 24;
     private static int _relicRound;
     private static bool _relicMpDone;
+    private static bool _relicLoginLineSent;
     private static int _relicMpStep;
     private static long _relicMpWaitMs;
     private static long _relicMpWhOpenMs;
@@ -1745,6 +1764,12 @@ public static partial class SeqChapterTestUi
     private const int RelicExitStandY = 8;
     private const int RelicExitNpcX = 592;
     private const int RelicExitNpcY = 7;
+    /// <summary>先走到 NPC 南边两格，再往北踏进站位，把朝向拉正。整段最多 3 次。</summary>
+    private const int RelicExitViaY = 9;
+    private const int RelicExitApproachMax = 3;
+    private static int _relicExitApproachStep;
+    private static int _relicExitApproachTries;
+    private static bool _relicExitReturning;
     /// <summary>一层关卡，顺序与界面左侧按种族排序一致。Id 即挑战包 LayerId。</summary>
     private static readonly int[] RelicStageIds = { 11, 21, 31, 41, 51, 61, 71, 81, 91 };
     private static readonly string[] RelicStageNames =
@@ -16688,8 +16713,8 @@ public static partial class SeqChapterTestUi
     }
 
     /// <summary>
-    /// 牛鬼攻击无效 / 金银角魔法无效：还有人没挂上就由一名非传教来放，优先于血瓶。
-    /// 负责人是当前能行动、站位序号最靠前的非传教。传教不参与。
+    /// 牛鬼攻击无效：还有人没挂上就由站位最靠前的非传教来放。
+    /// 金银角：非传教按站位从前往后，能放魔法无效或魔法反弹就用这一位，无效优先。传教不参与。
     /// </summary>
     private static bool TryBuildSuperAiPartyInvalidPlayerCmd(
         SuperAiUnitSnap player, out string str, out string label)
@@ -16714,14 +16739,45 @@ public static partial class SeqChapterTestUi
             return false;
         }
 
-        if (!SuperAiAnyAllyPlayerMissingBuff(buffFlag))
+        var goldSilver = _superAiSpecialRuleId == SuperAiSpecialIdGoldSilver;
+        if (goldSilver)
         {
-            return false;
-        }
+            if (!SuperAiAnyAllyMissingMagicGuard())
+            {
+                return false;
+            }
 
-        if (!IsDesignatedPartyInvalidCaster(player))
+            int chosenIdx;
+            int chosenSkill;
+            if (!TryPickGoldSilverMagicGuardCaster(out chosenIdx, out chosenSkill))
+            {
+                if (IsDesignatedPartyInvalidCaster(player))
+                {
+                    WriteLog("goldsilver magicGuard: no caster for 60 or 56");
+                }
+
+                return false;
+            }
+
+            if (player.Idx != chosenIdx)
+            {
+                return false;
+            }
+
+            skillId = chosenSkill;
+            skillKw = chosenSkill == SuperAiSkillIdMagicRebound ? "魔法反弹" : "魔法无效";
+        }
+        else
         {
-            return false;
+            if (!SuperAiAnyAllyPlayerMissingBuff(buffFlag))
+            {
+                return false;
+            }
+
+            if (!IsDesignatedPartyInvalidCaster(player))
+            {
+                return false;
+            }
         }
 
         var mp = ResolveSuperAiPlayerMp(player);
@@ -16746,10 +16802,14 @@ public static partial class SeqChapterTestUi
 
         var battle = Convert.ToInt32(GetStaticMember("BattleDataHolder", "BattleIndex") ?? -1);
         var turn = GetSuperAiBattleTurn();
-        if (_partyInvalidLiveSend
-            && _partyInvalidEmittedBattle == battle
-            && _partyInvalidEmittedTurn == turn
-            && _partyInvalidEmittedSkill == skillId)
+        var alreadySent = _partyInvalidLiveSend
+                          && _partyInvalidEmittedBattle == battle
+                          && _partyInvalidEmittedTurn == turn
+                          && (_partyInvalidEmittedSkill == skillId
+                              || (goldSilver
+                                  && (_partyInvalidEmittedSkill == SuperAiSkillIdMagicInvalid
+                                      || _partyInvalidEmittedSkill == SuperAiSkillIdMagicRebound)));
+        if (alreadySent)
         {
             return false;
         }
@@ -16846,6 +16906,103 @@ public static partial class SeqChapterTestUi
         }
 
         return best != int.MaxValue && player.Idx == best;
+    }
+
+    /// <summary>存活人物既没有魔法无效，也没有魔法反弹。</summary>
+    private static bool SuperAiAnyAllyMissingMagicGuard()
+    {
+        var covered = BcMagicInvalid | BcMagicRebound;
+        for (var i = 0; i < _superAiUnits.Count; i++)
+        {
+            var u = _superAiUnits[i];
+            if (!u.Mine || !u.IsPlayer || u.Hp <= 0 || (u.Bc & 2L) != 0)
+            {
+                continue;
+            }
+
+            if ((u.Bc & covered) == 0)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>非传教按站位从前往后。这一位能放魔法无效或魔法反弹就用他，无效优先。</summary>
+    private static bool TryPickGoldSilverMagicGuardCaster(out int idx, out int skillId)
+    {
+        idx = -1;
+        skillId = -1;
+        var best = int.MaxValue;
+        var bestSkill = -1;
+        for (var i = 0; i < _superAiUnits.Count; i++)
+        {
+            var u = _superAiUnits[i];
+            if (!IsGoldSilverMagicGuardCandidate(u) || u.Idx >= best)
+            {
+                continue;
+            }
+
+            var skill = 0;
+            if (CanCastSuperAiPlayerSkill(u, SuperAiSkillIdMagicInvalid))
+            {
+                skill = SuperAiSkillIdMagicInvalid;
+            }
+            else if (CanCastSuperAiPlayerSkill(u, SuperAiSkillIdMagicRebound))
+            {
+                skill = SuperAiSkillIdMagicRebound;
+            }
+
+            if (skill == 0)
+            {
+                continue;
+            }
+
+            best = u.Idx;
+            bestSkill = skill;
+        }
+
+        if (bestSkill < 0)
+        {
+            return false;
+        }
+
+        idx = best;
+        skillId = bestSkill;
+        return true;
+    }
+
+    private static bool IsGoldSilverMagicGuardCandidate(SuperAiUnitSnap player)
+    {
+        return player.Mine
+               && player.IsPlayer
+               && player.Hp > 0
+               && (player.Bc & 2L) == 0
+               && !player.Unable
+               && player.Idx >= 0
+               && !string.IsNullOrEmpty(player.Uid)
+               && !IsSuperAiPriestJob(player);
+    }
+
+    private static bool CanCastSuperAiPlayerSkill(SuperAiUnitSnap player, int skillId)
+    {
+        var mp = ResolveSuperAiPlayerMp(player);
+        int skillIndex;
+        int techIndex;
+        int level;
+        int targetFlags;
+        string skillName;
+        return TryResolveSuperAiPlayerSkillByIdOrName(
+            player.Uid,
+            mp,
+            skillId,
+            null,
+            out skillIndex,
+            out techIndex,
+            out level,
+            out skillName,
+            out targetFlags);
     }
 
     private static string PartyInvalidClaimPath()
@@ -21160,10 +21317,14 @@ public static partial class SeqChapterTestUi
         switch (_crystalChallengePhase)
         {
             case CrystalChallengeHeal: phase = "法兰治疗"; break;
-            case CrystalChallengeWaitInfo: phase = "查次数"; break;
+            case CrystalChallengeWaitLogin: phase = "回登入点"; break;
+            case CrystalChallengeWaitLine: phase = "换二线"; break;
+            case CrystalChallengeWalkGate: phase = "走向门口"; break;
+            case CrystalChallengeWaitWarp: phase = "等切图"; break;
+            case CrystalChallengeWaitInfo: phase = "等2秒挑战"; break;
             case CrystalChallengeWaitBattle: phase = "等进战"; break;
             case CrystalChallengeInBattle: phase = "战斗中"; break;
-            case CrystalChallengeWaitTown: phase = "等回城"; break;
+            case CrystalChallengeWaitTown: phase = "战胜"; break;
             case CrystalChallengeStore: phase = "存超银"; break;
         }
 
@@ -21255,17 +21416,6 @@ public static partial class SeqChapterTestUi
             return;
         }
 
-        int floor;
-        string floorName;
-        int mapResId;
-        TryGetCurrentMapInfo(out floor, out floorName, out mapResId);
-        if (floor != CrystalChallengeCityFloor)
-        {
-            _crystalChallengeStartError = "须在主城地图1000（当前" + floor + "）";
-            Tip("自动打挑战：" + _crystalChallengeStartError);
-            return;
-        }
-
         var teamNum = GetEscortTeamNum();
         if (teamNum != CrystalChallengeTeamSize)
         {
@@ -21287,6 +21437,12 @@ public static partial class SeqChapterTestUi
         _crystalChallengePrevInBattle = false;
         _crystalChallengeSawForceQuit = false;
         _crystalChallengeInfoSnap = null;
+        _crystalRemainReady = false;
+        _crystalRemain = 0;
+        _crystalLoginLandMs = 0;
+        _crystalNavAtMs = 0;
+        _crystalLoginSent = false;
+        _crystalLoginFromFloor = 0;
         _crystalChallengeNote = "先法兰治疗";
         WriteLog("crystal-challenge start " + CrystalChallengeLevelText());
         Tip("自动打挑战已开启（" + CrystalChallengeLevelText() + "）");
@@ -21322,8 +21478,22 @@ public static partial class SeqChapterTestUi
         }
 
         var stopText = string.IsNullOrEmpty(reason) ? "已停止" : reason;
-        var challengeOk = stopText.IndexOf("没有次数", StringComparison.Ordinal) >= 0;
-        SetControlResult(challengeOk, "挑战 " + stopText + " 胜" + _crystalChallengeWins);
+        var challengeOk = stopText.IndexOf("挑战胜利", StringComparison.Ordinal) >= 0;
+        var challengeLose = stopText.IndexOf("战败", StringComparison.Ordinal) >= 0
+                            || stopText.IndexOf("挑战失败", StringComparison.Ordinal) >= 0;
+        if (challengeOk)
+        {
+            SetControlResult(true, "挑战胜利");
+        }
+        else if (challengeLose)
+        {
+            SetControlResult(false, "挑战失败");
+        }
+        else
+        {
+            SetControlResult(false, "挑战 " + stopText);
+        }
+
         WriteLog("crystal-challenge stop reason=" + reason
                  + " round=" + _crystalChallengeRound + " wins=" + _crystalChallengeWins
                  + " " + CrystalChallengeLevelText());
@@ -21371,12 +21541,13 @@ public static partial class SeqChapterTestUi
         WriteLog("crystal-challenge combat mode=" + _battleMode + " ai=" + _superAiActive);
     }
 
-    private static void CrystalChallengeBeginFetch(bool thenHeal)
+    private static void CrystalChallengeBeginFetch()
     {
         _crystalChallengePhase = CrystalChallengeWaitInfo;
-        _crystalChallengeFetchThenHeal = thenHeal;
+        _crystalRemainReady = false;
+        _crystalRemain = 0;
         _crystalChallengeSinceMs = NowMs();
-        _crystalChallengeNote = thenHeal ? "战胜，查剩余次数" : "查水晶之地次数";
+        _crystalChallengeNote = "打开挑战界面，2秒后挑战";
         var uid = GetCaptainUid();
         try
         {
@@ -21409,19 +21580,30 @@ public static partial class SeqChapterTestUi
 
     private static void CrystalChallengeOnInfo(int remain)
     {
-        WriteLog("crystal-challenge remain=" + remain + " thenHeal=" + _crystalChallengeFetchThenHeal);
+        if (!_crystalRemainReady)
+        {
+            WriteLog("crystal-challenge remain=" + remain);
+            _crystalRemain = remain;
+            _crystalRemainReady = true;
+        }
+
         if (remain <= 0)
         {
             StopCrystalChallenge("没有次数了");
             return;
         }
 
-        if (_crystalChallengeFetchThenHeal)
+        var waited = NowMs() - _crystalChallengeSinceMs;
+        if (waited < CrystalOpenWaitMs)
         {
-            TryCloseExistingUiPanel("BOSSChallengePanel");
-            _crystalChallengeRound++;
-            CrystalChallengeBeginHeal();
+            var left = (CrystalOpenWaitMs - waited + 999) / 1000;
+            _crystalChallengeNote = "界面已开，" + left + "秒后挑战";
             RefreshScriptRunStatus();
+            return;
+        }
+
+        if (_crystalChallengePhase != CrystalChallengeWaitInfo)
+        {
             return;
         }
 
@@ -21429,9 +21611,9 @@ public static partial class SeqChapterTestUi
         string floorName;
         int mapResId;
         TryGetCurrentMapInfo(out floor, out floorName, out mapResId);
-        if (floor != CrystalChallengeCityFloor)
+        if (floor != CrystalDungeonFloor)
         {
-            StopCrystalChallenge("不在主城（当前" + floor + "）");
+            StopCrystalChallenge("不在水晶之地（当前" + floor + "）");
             return;
         }
 
@@ -21564,7 +21746,7 @@ public static partial class SeqChapterTestUi
         _crystalChallengeNote = "超银存入" + _crystalStorePut + " 放弃" + _crystalStoreSkip;
         _crystalStoreWaiting = false;
         _crystalStoreUids = null;
-        CrystalChallengeBeginFetch(true);
+        StopCrystalChallenge("挑战胜利");
     }
 
     private static string FormatCrystalChallengeStoreNote()
@@ -21671,6 +21853,341 @@ public static partial class SeqChapterTestUi
         return (flg & CrystalChallengeBindFlag) == 0;
     }
 
+    /// <summary>法兰治疗结束后回登入点。提示不用全套那句。</summary>
+    private static void CrystalChallengeBeginLogin()
+    {
+        int floor;
+        string floorName;
+        int mapRes;
+        TryGetCurrentMapInfo(out floor, out floorName, out mapRes);
+        _crystalLoginFromFloor = floor;
+        _crystalLoginLandMs = 0;
+        _crystalNavAtMs = NowMs();
+        _crystalChallengePhase = CrystalChallengeWaitLogin;
+        _crystalChallengeSinceMs = NowMs();
+        _crystalChallengeNote = "回登入点";
+        _crystalLoginSent = TrySendCrystalLoginGate();
+        if (!_crystalLoginSent)
+        {
+            _crystalChallengeNote = "回登入点未发出";
+        }
+
+        RefreshScriptRunStatus();
+    }
+
+    private static bool TrySendCrystalLoginGate()
+    {
+        try
+        {
+            if (!IsLocalCaptain() || IsInBattleNow())
+            {
+                return false;
+            }
+
+            var login = GetManagerInstance("LoginManager");
+            var send = login?.GetType().GetMethod(
+                "SendLoginGate",
+                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
+                null,
+                Type.EmptyTypes,
+                null);
+            if (send == null)
+            {
+                WriteLog("crystal SendLoginGate missing");
+                return false;
+            }
+
+            StopTaskNavigation(false);
+            send.Invoke(login, null);
+            WriteLog("crystal SendLoginGate from=" + _crystalLoginFromFloor);
+            Tip("自动打挑战：回登入点");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            WriteLog("crystal SendLoginGate EX " + RootMessage(ex));
+            return false;
+        }
+    }
+
+    private static void TickCrystalWaitLogin(long now)
+    {
+        int floor;
+        string floorName;
+        int mapRes;
+        TryGetCurrentMapInfo(out floor, out floorName, out mapRes);
+        var waited = now - _crystalChallengeSinceMs;
+        if (floor > 0 && floor != _crystalLoginFromFloor)
+        {
+            if (_crystalLoginLandMs == 0)
+            {
+                _crystalLoginLandMs = now;
+                WriteLog("crystal login land floor=" + floor + " " + floorName);
+            }
+
+            if (now - _crystalLoginLandMs < CrystalStepWaitMs)
+            {
+                _crystalChallengeNote = "登入点等1秒 现" + floor;
+                RefreshScriptRunStatus();
+                return;
+            }
+
+            var why = TryCrystalSwitchToSecondLine();
+            if (!string.IsNullOrEmpty(why))
+            {
+                StopCrystalChallenge(why);
+                return;
+            }
+
+            _crystalChallengePhase = CrystalChallengeWaitLine;
+            _crystalChallengeSinceMs = now;
+            _crystalChallengeNote = "已切二线，等1秒";
+            RefreshScriptRunStatus();
+            return;
+        }
+
+        if (waited >= 20000)
+        {
+            StopCrystalChallenge("回登入点失败（现" + floor + " " + floorName + "）");
+            return;
+        }
+
+        if (!_crystalLoginSent && now - _crystalNavAtMs >= 2000)
+        {
+            _crystalNavAtMs = now;
+            _crystalLoginSent = TrySendCrystalLoginGate();
+        }
+
+        _crystalChallengeNote = "回登入点中 现" + floor + " " + floorName;
+        RefreshScriptRunStatus();
+    }
+
+    /// <summary>线路列表按 LineId 排序后第 2 条是二线。已在该线也再发一次，方便落到 33200。</summary>
+    private static string TryCrystalSwitchToSecondLine()
+    {
+        try
+        {
+            var role = GetManagerInstance("RoleManager");
+            var info = role == null ? null : (GetProp(role, "OnLineInfo") ?? GetMember(role, "OnLineInfo"));
+            if (info == null)
+            {
+                return "读不到线路";
+            }
+
+            var cur = Convert.ToInt32(GetProp(info, "LineId") ?? GetMember(info, "LineId") ?? -1);
+            var linesObj = GetProp(info, "LineInfos") ?? GetMember(info, "LineInfos");
+            var list = linesObj as System.Collections.IList;
+            if (list == null || list.Count < 2)
+            {
+                return "没有二线";
+            }
+
+            var line = list[1];
+            if (line == null)
+            {
+                return "二线无效";
+            }
+
+            var id = Convert.ToInt32(GetProp(line, "LineId") ?? GetMember(line, "LineId") ?? -1);
+            if (id <= 0)
+            {
+                return "二线无效";
+            }
+
+            var uid = Convert.ToString(GetStaticMember("PlayerDataHolder", "MainPlayerUid") ?? "");
+            if (string.IsNullOrEmpty(uid))
+            {
+                uid = GetCaptainUid();
+            }
+
+            if (string.IsNullOrEmpty(uid))
+            {
+                return "没有角色";
+            }
+
+            var send = role.GetType().GetMethod(
+                "SendSwitchServer",
+                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
+                null,
+                new[] { typeof(string), typeof(int) },
+                null);
+            if (send == null)
+            {
+                return "切线方法缺失";
+            }
+
+            send.Invoke(role, new object[] { uid, id });
+            WriteLog("crystal line2 id=" + id + " from=" + cur);
+            Tip("自动打挑战：切到二线");
+            return "";
+        }
+        catch (Exception ex)
+        {
+            WriteLog("crystal line2 EX " + RootMessage(ex));
+            return "切二线失败";
+        }
+    }
+
+    private static void TickCrystalWaitLine(long now)
+    {
+        int floor;
+        string floorName;
+        int mapRes;
+        TryGetCurrentMapInfo(out floor, out floorName, out mapRes);
+        var waited = now - _crystalChallengeSinceMs;
+        if (waited < CrystalStepWaitMs)
+        {
+            _crystalChallengeNote = "换二线后等1秒 现" + floor;
+            RefreshScriptRunStatus();
+            return;
+        }
+
+        if (floor == CrystalGateFloor)
+        {
+            _crystalNavAtMs = 0;
+            _crystalWalkX = -1;
+            _crystalWalkY = -1;
+            _crystalChallengePhase = CrystalChallengeWalkGate;
+            _crystalChallengeSinceMs = now;
+            _crystalChallengeNote = "已在33200，走向117,155";
+            RefreshScriptRunStatus();
+            return;
+        }
+
+        if (waited >= 15000)
+        {
+            StopCrystalChallenge("换线后不是33200（现" + floor + " " + floorName + "）");
+            return;
+        }
+
+        _crystalChallengeNote = "等地图33200 现" + floor + " " + floorName;
+        RefreshScriptRunStatus();
+    }
+
+    private static void TickCrystalWalkGate(long now)
+    {
+        int floor;
+        string floorName;
+        int mapRes;
+        TryGetCurrentMapInfo(out floor, out floorName, out mapRes);
+        if (floor == CrystalDungeonFloor)
+        {
+            try
+            {
+                StopTaskNavigation(false);
+            }
+            catch
+            {
+                // ignore
+            }
+
+            _crystalChallengePhase = CrystalChallengeWaitWarp;
+            _crystalChallengeSinceMs = now;
+            _crystalChallengeNote = "已到33212，等1秒";
+            RefreshScriptRunStatus();
+            return;
+        }
+
+        int px;
+        int py;
+        if (!TryGetPlayerXY(out px, out py))
+        {
+            _crystalChallengeNote = "读不到坐标";
+            RefreshScriptRunStatus();
+            return;
+        }
+
+        if (floor == CrystalGateFloor && px == CrystalGateX && py == CrystalGateY)
+        {
+            try
+            {
+                StopTaskNavigation(false);
+            }
+            catch
+            {
+                // ignore
+            }
+
+            _crystalChallengePhase = CrystalChallengeWaitWarp;
+            _crystalChallengeSinceMs = now;
+            _crystalChallengeNote = "已到117,155，等切图";
+            RefreshScriptRunStatus();
+            return;
+        }
+
+        var waited = now - _crystalChallengeSinceMs;
+        if (waited >= 45000)
+        {
+            StopCrystalChallenge("没走到117,155（现" + floor + " " + px + "," + py + "）");
+            return;
+        }
+
+        if (floor != CrystalGateFloor)
+        {
+            _crystalChallengeNote = "等地图33200 现" + floor + " " + floorName;
+            RefreshScriptRunStatus();
+            return;
+        }
+
+        var moved = _crystalNavAtMs != 0 && (_crystalWalkX != px || _crystalWalkY != py);
+        _crystalWalkX = px;
+        _crystalWalkY = py;
+        if (moved)
+        {
+            _crystalNavAtMs = now;
+            return;
+        }
+
+        if (_crystalNavAtMs != 0 && now - _crystalNavAtMs < 2500)
+        {
+            return;
+        }
+
+        string how;
+        if (TryNavigateTo(CrystalGateFloor, CrystalGateX, CrystalGateY, out how))
+        {
+            _crystalChallengeNote = "走向117,155 " + how + " 现" + px + "," + py;
+        }
+        else
+        {
+            _crystalChallengeNote = "寻路失败 " + how + " 现" + px + "," + py;
+        }
+
+        _crystalNavAtMs = now;
+        RefreshScriptRunStatus();
+    }
+
+    private static void TickCrystalWaitWarp(long now)
+    {
+        int floor;
+        string floorName;
+        int mapRes;
+        TryGetCurrentMapInfo(out floor, out floorName, out mapRes);
+        var waited = now - _crystalChallengeSinceMs;
+        if (waited < CrystalStepWaitMs)
+        {
+            _crystalChallengeNote = "门口等1秒 现" + floor;
+            RefreshScriptRunStatus();
+            return;
+        }
+
+        if (floor == CrystalDungeonFloor)
+        {
+            CrystalChallengePrepareCombat();
+            CrystalChallengeBeginFetch();
+            return;
+        }
+
+        if (waited >= 20000)
+        {
+            StopCrystalChallenge("门口没有切到33212（现" + floor + " " + floorName + "）");
+            return;
+        }
+
+        _crystalChallengeNote = "等切图33212 现" + floor + " " + floorName;
+        RefreshScriptRunStatus();
+    }
+
     private static void TickCrystalChallenge()
     {
         if (!_crystalChallengeActive)
@@ -21700,7 +22217,31 @@ public static partial class SeqChapterTestUi
                 return;
             }
 
-            CrystalChallengeBeginFetch(false);
+            CrystalChallengeBeginLogin();
+            return;
+        }
+
+        if (_crystalChallengePhase == CrystalChallengeWaitLogin)
+        {
+            TickCrystalWaitLogin(now);
+            return;
+        }
+
+        if (_crystalChallengePhase == CrystalChallengeWaitLine)
+        {
+            TickCrystalWaitLine(now);
+            return;
+        }
+
+        if (_crystalChallengePhase == CrystalChallengeWalkGate)
+        {
+            TickCrystalWalkGate(now);
+            return;
+        }
+
+        if (_crystalChallengePhase == CrystalChallengeWaitWarp)
+        {
+            TickCrystalWaitWarp(now);
             return;
         }
 
@@ -21710,8 +22251,7 @@ public static partial class SeqChapterTestUi
             int dungeonId;
             int remain;
             var got = TryReadCrystalChallengeInfo(out info, out dungeonId, out remain);
-            if (got && dungeonId == CrystalChallengeDungeonId
-                && !ReferenceEquals(info, _crystalChallengeInfoSnap))
+            if (got && dungeonId == CrystalChallengeDungeonId)
             {
                 CrystalChallengeOnInfo(remain);
                 return;
@@ -21719,12 +22259,6 @@ public static partial class SeqChapterTestUi
 
             if (now - _crystalChallengeSinceMs >= CrystalChallengeInfoWaitMs)
             {
-                if (got && dungeonId == CrystalChallengeDungeonId)
-                {
-                    CrystalChallengeOnInfo(remain);
-                    return;
-                }
-
                 WriteLog("crystal-challenge info timeout got=" + got
                          + " dung=" + dungeonId + " remain=" + remain
                          + " child=" + (FindCrystalAndSwPanel() != null));
@@ -21768,7 +22302,8 @@ public static partial class SeqChapterTestUi
                 }
 
                 _crystalChallengeWins++;
-                _crystalChallengeNote = "战胜，等回到法兰再查次数";
+                SetControlResult(true, "挑战胜利");
+                _crystalChallengeNote = "挑战胜利，稍等再存水晶";
                 WriteLog("crystal-challenge win wins=" + _crystalChallengeWins);
                 _crystalChallengePhase = CrystalChallengeWaitTown;
                 _crystalChallengeSinceMs = now;
@@ -21805,20 +22340,13 @@ public static partial class SeqChapterTestUi
             int townRes;
             TryGetCurrentMapInfo(out townFloor, out townName, out townRes);
             var waited = now - _crystalChallengeSinceMs;
-            if (townFloor == CrystalChallengeCityFloor && waited >= 1500)
+            if (waited >= 1500)
             {
                 CrystalChallengeBeginStore();
                 return;
             }
 
-            if (waited >= 12000)
-            {
-                WriteLog("crystal-challenge town wait give up floor=" + townFloor);
-                CrystalChallengeBeginStore();
-                return;
-            }
-
-            _crystalChallengeNote = "战胜，等回法兰再查次数 现" + townFloor + " " + townName;
+            _crystalChallengeNote = "挑战胜利，稍等再存水晶 现" + townFloor + " " + townName;
             RefreshScriptRunStatus();
         }
     }
@@ -23133,7 +23661,7 @@ public static partial class SeqChapterTestUi
             case BrawlWaitReturn: return "等回城(233,78)";
             case BrawlNavWarp: return "走(238,64)";
             case BrawlWaitWarp: return "等切1154";
-            case BrawlNavStand: return "走(43,29)";
+            case BrawlNavStand: return "走(" + BrawlStandX + "," + BrawlStandY + ")";
             case BrawlTalk: return "对话管理员";
             case BrawlSignup: return "点报名比赛";
             case BrawlConfirm: return "点确定";
@@ -23410,7 +23938,7 @@ public static partial class SeqChapterTestUi
                 {
                     _brawlSignPhase = BrawlNavStand;
                     _brawlLastNavMs = 0;
-                    _brawlSignNote = "已在1154，去(43,29)";
+                    _brawlSignNote = "已在1154，去(" + BrawlStandX + "," + BrawlStandY + ")";
                     break;
                 }
 
@@ -23439,7 +23967,7 @@ public static partial class SeqChapterTestUi
                 {
                     _brawlSignPhase = BrawlNavStand;
                     _brawlLastNavMs = 0;
-                    _brawlSignNote = "已切1154，去(43,29)";
+                    _brawlSignNote = "已切1154，去(" + BrawlStandX + "," + BrawlStandY + ")";
                     break;
                 }
 
@@ -23470,7 +23998,7 @@ public static partial class SeqChapterTestUi
                     _brawlSignPhase = BrawlTalk;
                     _brawlLastLookMs = 0;
                     _brawlClickedSignup = false;
-                    _brawlSignNote = "已到(43,29)，对话" + BrawlNpcName;
+                    _brawlSignNote = "已到(" + BrawlStandX + "," + BrawlStandY + ")，对话" + BrawlNpcName;
                     break;
                 }
 
@@ -23478,8 +24006,8 @@ public static partial class SeqChapterTestUi
                 {
                     string how;
                     _brawlSignNote = TryNavigateTo(DojoWarpTargetFloor, BrawlStandX, BrawlStandY, out how)
-                        ? ("寻路(43,29) " + how)
-                        : ("寻路(43,29)失败 " + how);
+                        ? ("寻路(" + BrawlStandX + "," + BrawlStandY + ") " + how)
+                        : ("寻路(" + BrawlStandX + "," + BrawlStandY + ")失败 " + how);
                     _brawlLastNavMs = now;
                 }
 
@@ -25493,22 +26021,23 @@ public static partial class SeqChapterTestUi
             return "无匹配道具";
         }
 
-        if (maxSlots > 0 && idxs.Count > maxSlots)
+        // 官方单次最多 20 格。背包再空、中控传得再大，这一笔也不超过 20。
+        var cap = PlayerTradeDefaultLimit;
+        if (maxSlots > 0 && maxSlots < cap)
         {
-            idxs = idxs.GetRange(0, maxSlots);
+            cap = maxSlots;
         }
 
-        // 官方单次交易格数上限（默认 20）：超了自动拆成前 N 格，余量由中控下一轮再交
-        var limit = ReadTradeItemLimit();
-        if (limit < 1)
+        var official = ReadTradeItemLimit();
+        if (official > 0 && official < cap)
         {
-            limit = PlayerTradeDefaultLimit;
+            cap = official;
         }
 
-        if (idxs.Count > limit)
+        if (idxs.Count > cap)
         {
-            WriteLog("player-trade auto-split " + idxs.Count + ">" + limit);
-            idxs = idxs.GetRange(0, limit);
+            WriteLog("player-trade cap " + idxs.Count + "->" + cap);
+            idxs = idxs.GetRange(0, cap);
         }
 
         if (!EnsurePlayerTradeNetHook())
@@ -25529,7 +26058,7 @@ public static partial class SeqChapterTestUi
         _playerTradeExpectSenderUid = uid;
         _playerTradeKeyword = keyword;
         _playerTradeBagIndexes = idxs;
-        _playerTradeLimit = limit;
+        _playerTradeLimit = cap;
         _playerTradeStartMs = NowMs();
         _playerTradeSinceMs = _playerTradeStartMs;
         _playerTradeNote = "已请求 等开窗 n=" + idxs.Count;
@@ -26407,7 +26936,7 @@ public static partial class SeqChapterTestUi
     // ===== 中控交易：二级安全锁验证 =====
 
     /// <summary>中控交易首步：读 CurrSecurityCodeFlag；flag=0 直接通过（空码也 OK）；
-    /// 需验证时才要求 6 位码（空码失败），弹窗并发「验证密码」，2 秒后再查。</summary>
+    /// 需验证时才要求 6 位码。等安全锁界面打开，写入并结束输入，再点验证，2 秒后复核。</summary>
     public static string TryStartTradeSecurityVerifyFromControl(string code)
     {
         if (_tradeSecActive || _tradeGotoActive || _playerTradeActive || _tradeBankTakeActive)
@@ -26472,9 +27001,11 @@ public static partial class SeqChapterTestUi
         _tradeSecActive = true;
         _tradeSecPhase = TradeSecPhaseOpen;
         _tradeSecCode = code;
+        _tradeSecOpened = false;
+        _tradeSecInputEnded = false;
         _tradeSecStartMs = NowMs();
         _tradeSecSinceMs = _tradeSecStartMs;
-        _tradeSecNote = "开二级验证 flag=" + flag;
+        _tradeSecNote = "等安全锁界面 flag=" + flag;
         SetControlResult(false, "进行中 二级验证");
         Tip("二级验证：正在提交");
         WriteLog("trade-sec start flag=" + flag);
@@ -26514,7 +27045,7 @@ public static partial class SeqChapterTestUi
         RefreshScriptRunStatus();
     }
 
-    private static bool TryOpenAndSubmitSecurityCode(string code)
+    private static bool TryOpenSecurityCodePanel()
     {
         try
         {
@@ -26524,80 +27055,107 @@ public static partial class SeqChapterTestUi
                 return false;
             }
 
-            var uid = GetMainPlayerUidSafe();
-            if (string.IsNullOrEmpty(uid))
-            {
-                uid = Convert.ToString(GetStaticMember("PlayerDataHolder", "MainPlayerUid") ?? "") ?? "";
-            }
-
-            if (string.IsNullOrEmpty(uid))
-            {
-                return false;
-            }
-
-            // 弹官方面板（Submit）
-            try
-            {
-                var open = role.GetType().GetMethod(
-                    "OpenSecurityCode",
-                    BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-                open?.Invoke(role, null);
-            }
-            catch (Exception ex)
-            {
-                WriteLog("trade-sec OpenSecurityCode EX " + RootMessage(ex));
-            }
-
-            // 优先 SendCentralControlCode("验证密码", uid, passWd)
-            var passWd = 0;
-            int.TryParse(code, out passWd);
-            var sendCc = role.GetType().GetMethod(
-                "SendCentralControlCode",
+            var open = role.GetType().GetMethod(
+                "OpenSecurityCode",
                 BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-            if (sendCc != null)
-            {
-                var ps = sendCc.GetParameters();
-                if (ps.Length >= 2)
-                {
-                    if (ps.Length >= 3)
-                    {
-                        sendCc.Invoke(role, new object[] { "验证密码", uid, passWd });
-                    }
-                    else
-                    {
-                        sendCc.Invoke(role, new object[] { "验证密码", uid });
-                    }
-
-                    WriteLog("trade-sec SendCentralControlCode 验证密码 uid=" + TailUid(uid));
-                    return true;
-                }
-            }
-
-            var protoType = FindType("Proto_CS_Lock");
-            if (protoType == null)
+            if (open == null)
             {
                 return false;
             }
 
-            var proto = Activator.CreateInstance(protoType);
-            SetMember(proto, "Type", "验证密码");
-            SetMember(proto, "PassWd", passWd);
-            SetMember(proto, "KUid", uid);
-            var send = role.GetType().GetMethod(
-                "SendSecurityInfo",
-                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-            if (send == null)
-            {
-                return false;
-            }
-
-            send.Invoke(role, new object[] { proto });
-            WriteLog("trade-sec SendSecurityInfo 验证密码 uid=" + TailUid(uid));
+            open.Invoke(role, null);
+            WriteLog("trade-sec OpenSecurityCode");
             return true;
         }
         catch (Exception ex)
         {
-            WriteLog("TryOpenAndSubmitSecurityCode EX " + RootMessage(ex));
+            WriteLog("trade-sec OpenSecurityCode EX " + RootMessage(ex));
+            return false;
+        }
+    }
+
+    /// <summary>写入安全锁输入框，并走输入结束，让界面记下密码。</summary>
+    private static bool TryEndSecurityCodeInput(string code)
+    {
+        try
+        {
+            var panel = GetUiPanel("SecurityCodePanel");
+            if (panel == null)
+            {
+                return false;
+            }
+
+            var input = GetMember(panel, "m_ITxt_SecurityCode");
+            if (input == null)
+            {
+                return false;
+            }
+
+            SetProp(input, "text", code ?? "");
+            var shown = Convert.ToString(GetProp(input, "text") ?? GetMember(input, "text") ?? "");
+            if (shown != (code ?? ""))
+            {
+                WriteLog("trade-sec input text mismatch shown=" + shown);
+                return false;
+            }
+
+            var end = panel.GetType().GetMethod(
+                "OnInputCodeEnd",
+                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
+                null,
+                new[] { typeof(string) },
+                null);
+            if (end == null)
+            {
+                return false;
+            }
+
+            end.Invoke(panel, new object[] { code ?? "" });
+            WriteLog("trade-sec input end len=" + (code ?? "").Length);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            WriteLog("trade-sec input end EX " + RootMessage(ex));
+            return false;
+        }
+    }
+
+    private static bool TryClickSecurityCodeSubmit()
+    {
+        try
+        {
+            var panel = GetUiPanel("SecurityCodePanel");
+            if (panel == null)
+            {
+                return false;
+            }
+
+            var btn = GetMember(panel, "m_Btn_Submit");
+            if (btn != null && InvokeButtonClick(btn))
+            {
+                WriteLog("trade-sec click submit");
+                return true;
+            }
+
+            var click = panel.GetType().GetMethod(
+                "OnClickSubmit",
+                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
+                null,
+                Type.EmptyTypes,
+                null);
+            if (click == null)
+            {
+                return false;
+            }
+
+            click.Invoke(panel, null);
+            WriteLog("trade-sec OnClickSubmit");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            WriteLog("trade-sec click submit EX " + RootMessage(ex));
             return false;
         }
     }
@@ -26619,16 +27177,68 @@ public static partial class SeqChapterTestUi
         switch (_tradeSecPhase)
         {
             case TradeSecPhaseOpen:
-            case TradeSecPhaseSubmit:
-                if (!TryOpenAndSubmitSecurityCode(_tradeSecCode))
+                if (!_tradeSecOpened)
                 {
-                    StopTradeSecurityVerify("提交发包失败", false);
+                    if (!TryOpenSecurityCodePanel())
+                    {
+                        StopTradeSecurityVerify("打不开安全锁", false);
+                        return;
+                    }
+
+                    _tradeSecOpened = true;
+                    _tradeSecSinceMs = now;
+                    _tradeSecNote = "等安全锁界面";
+                    break;
+                }
+
+                if (IsUiPanelLikelyOpen("SecurityCodePanel"))
+                {
+                    _tradeSecPhase = TradeSecPhaseSubmit;
+                    _tradeSecInputEnded = false;
+                    _tradeSecSinceMs = now;
+                    _tradeSecNote = "安全锁已开，准备输入";
+                    break;
+                }
+
+                if (now - _tradeSecSinceMs >= 8000)
+                {
+                    StopTradeSecurityVerify("安全锁界面没打开", false);
+                    return;
+                }
+
+                _tradeSecNote = "等安全锁界面 "
+                                + ((8000 - (now - _tradeSecSinceMs) + 999) / 1000) + "秒";
+                break;
+
+            case TradeSecPhaseSubmit:
+                if (!_tradeSecInputEnded)
+                {
+                    if (!TryEndSecurityCodeInput(_tradeSecCode))
+                    {
+                        StopTradeSecurityVerify("写入安全锁失败", false);
+                        return;
+                    }
+
+                    _tradeSecInputEnded = true;
+                    _tradeSecSinceMs = now;
+                    _tradeSecNote = "已输入，即将点验证";
+                    break;
+                }
+
+                if (now - _tradeSecSinceMs < 300)
+                {
+                    break;
+                }
+
+                if (!TryClickSecurityCodeSubmit())
+                {
+                    StopTradeSecurityVerify("点验证失败", false);
                     return;
                 }
 
                 _tradeSecPhase = TradeSecPhaseWait;
                 _tradeSecSinceMs = now;
-                _tradeSecNote = "已提交，等2秒复核";
+                _tradeSecNote = "已点验证，等2秒复核";
                 break;
 
             case TradeSecPhaseWait:
@@ -27825,7 +28435,14 @@ public static partial class SeqChapterTestUi
                 return false;
             }
 
-            for (var i = 0; i < indexes.Count; i++)
+            var putCount = indexes.Count;
+            if (putCount > PlayerTradeDefaultLimit)
+            {
+                WriteLog("player-trade put cap " + putCount + "->" + PlayerTradeDefaultLimit);
+                putCount = PlayerTradeDefaultLimit;
+            }
+
+            for (var i = 0; i < putCount; i++)
             {
                 add.Invoke(indexObj, new object[] { indexes[i] });
             }
@@ -29385,16 +30002,31 @@ public static partial class SeqChapterTestUi
                 SetMember(panel, "m_Grade", 2);
             }
 
-            var prog = panel.GetType().GetMethod("GetProgress", flags);
-            if (prog == null)
+            if (GetMember(panel, "m_Info") == null)
             {
-                fail = "读不到噩梦解锁进度";
+                fail = "wait";
                 return false;
             }
 
-            var args = new object[] { 0, 0 };
-            prog.Invoke(panel, args);
-            var unlocked = Convert.ToInt32(args[1]);
+            int unlocked;
+            var cleared = panel.GetType().GetMethod("GetClearedLayer", flags);
+            if (cleared != null)
+            {
+                unlocked = Convert.ToInt32(cleared.Invoke(panel, null));
+            }
+            else
+            {
+                var prog = panel.GetType().GetMethod("GetProgress", flags);
+                if (prog == null)
+                {
+                    fail = "读不到噩梦解锁进度";
+                    return false;
+                }
+
+                var args = new object[] { 0, 0 };
+                prog.Invoke(panel, args);
+                unlocked = Convert.ToInt32(args[1]);
+            }
             var wanted = GetDojoHellFloor();
             if (wanted < 1)
             {
@@ -33936,7 +34568,7 @@ public static partial class SeqChapterTestUi
             case RelicPhaseMp: return "吃锅子补魔";
             case RelicPhaseWaitLogin: return "回登入点";
             case RelicPhaseWalkGate: return "走向43100门口";
-            case RelicPhaseWaitWarp: return "等切到43191";
+            case RelicPhaseWaitWarp: return "等切到43186";
             case RelicPhaseWalkDoor: return "走向挑战点";
             default: return "运行中";
         }
@@ -34005,6 +34637,11 @@ public static partial class SeqChapterTestUi
         if (phase == RelicPhaseTalk2 || phase == RelicPhaseTalk3 || phase == RelicPhaseTalkExit)
         {
             _relicTalkAttempts = 0;
+        }
+
+        if (phase == RelicPhaseWaitLogin)
+        {
+            _relicLoginLineSent = false;
         }
 
         WriteLog("relic phase=" + phase + " " + _relicNote);
@@ -34476,7 +35113,7 @@ public static partial class SeqChapterTestUi
                 TickRelicWaitExit(now);
                 break;
             case RelicPhaseWalkExit:
-                TickRelicWalk(now, RelicMap3, RelicPhaseTalkExit, "出口已到站");
+                TickRelicExitApproach(now);
                 break;
             case RelicPhaseTalkExit:
                 TickRelicTalkExit(now);
@@ -34867,9 +35504,24 @@ public static partial class SeqChapterTestUi
         string floorName;
         int mapRes;
         TryGetCurrentMapInfo(out floor, out floorName, out mapRes);
-        if (waited < RelicSettleMs)
+        if (!_relicLoginLineSent)
         {
-            _relicNote = "回登入点后等 1 秒 现" + floor;
+            if (waited < RelicSettleMs)
+            {
+                _relicNote = "回登入点后等 1 秒 现" + floor;
+                return;
+            }
+
+            TryRelicSwitchToSecondLine();
+            _relicLoginLineSent = true;
+            _relicLastActionMs = now;
+            _relicNote = "切到二线";
+            return;
+        }
+
+        if (now - _relicLastActionMs < RelicSettleMs)
+        {
+            _relicNote = "切二线后等 1 秒 现" + floor;
             return;
         }
 
@@ -35076,6 +35728,70 @@ public static partial class SeqChapterTestUi
         _relicNote = "等地图" + expectFloor + " 现" + floor + " " + floorName;
     }
 
+    /// <summary>线路列表按 LineId 排序后第 2 条是「二线」。失败、已在该线、名单不够都不打断脚本。</summary>
+    private static void TryRelicSwitchToSecondLine()
+    {
+        try
+        {
+            var role = GetManagerInstance("RoleManager");
+            var info = role == null ? null : (GetProp(role, "OnLineInfo") ?? GetMember(role, "OnLineInfo"));
+            if (info == null)
+            {
+                return;
+            }
+
+            var cur = Convert.ToInt32(GetProp(info, "LineId") ?? GetMember(info, "LineId") ?? -1);
+            var linesObj = GetProp(info, "LineInfos") ?? GetMember(info, "LineInfos");
+            var list = linesObj as System.Collections.IList;
+            if (list == null || list.Count < 2)
+            {
+                return;
+            }
+
+            var line = list[1];
+            if (line == null)
+            {
+                return;
+            }
+
+            var id = Convert.ToInt32(GetProp(line, "LineId") ?? GetMember(line, "LineId") ?? -1);
+            if (id <= 0 || id == cur)
+            {
+                return;
+            }
+
+            var uid = Convert.ToString(GetStaticMember("PlayerDataHolder", "MainPlayerUid") ?? "");
+            if (string.IsNullOrEmpty(uid))
+            {
+                uid = GetCaptainUid();
+            }
+
+            if (string.IsNullOrEmpty(uid))
+            {
+                return;
+            }
+
+            var send = role.GetType().GetMethod(
+                "SendSwitchServer",
+                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
+                null,
+                new[] { typeof(string), typeof(int) },
+                null);
+            if (send == null)
+            {
+                return;
+            }
+
+            send.Invoke(role, new object[] { uid, id });
+            WriteLog("relic line2 id=" + id + " from=" + cur);
+            Tip("魔物遗迹：切到二线");
+        }
+        catch (Exception ex)
+        {
+            WriteLog("relic line2 skip " + RootMessage(ex));
+        }
+    }
+
     /// <summary>线路列表按 LineId 排序后第 5 条是「五线」。失败、已在该线、名单不够都不打断脚本。</summary>
     private static void TryRelicSwitchToFifthLine()
     {
@@ -35174,13 +35890,6 @@ public static partial class SeqChapterTestUi
             ApplyRelicCandidate(0, px, py);
         }
 
-        var exitWalk = nextPhase == RelicPhaseTalkExit;
-        if (exitWalk && RelicExitWalkPassed(px, py))
-        {
-            TickRelicExitPullback(now, floor, px, py);
-            return;
-        }
-
         if (px == _relicStandX && py == _relicStandY)
         {
             try
@@ -35226,7 +35935,6 @@ public static partial class SeqChapterTestUi
             return;
         }
 
-        var prevY = _relicCandSeenY;
         var moved = px != _relicCandSeenX || py != _relicCandSeenY;
         if (moved)
         {
@@ -35241,15 +35949,6 @@ public static partial class SeqChapterTestUi
         }
 
         var retryNav = _relicLastActionMs == 0 || now - _relicLastActionMs >= RelicNavRetryMs;
-        var walkingAway = prevY >= 0 && py > prevY;
-        if (exitWalk && retryNav && _relicLastActionMs != 0 && moved && !walkingAway)
-        {
-            var dist = Math.Abs(px - _relicStandX) + Math.Abs(py - _relicStandY);
-            if (dist > 0 && dist <= 12 && py >= _relicStandY)
-            {
-                retryNav = false;
-            }
-        }
 
         if (retryNav)
         {
@@ -35273,20 +35972,57 @@ public static partial class SeqChapterTestUi
         }
     }
 
-    /// <summary>出口从 592,22 往北走到 592,8。Y 已经小于 8 就是走过了头。</summary>
-    private static bool RelicExitWalkPassed(int px, int py)
+    /// <summary>出口先到 592,9，再往北走到 592,8。走过 NPC 就回到 592,9，最多 3 次。</summary>
+    private static void TickRelicExitApproach(long now)
     {
-        return py < _relicStandY
-               && py >= _relicStandY - 4
-               && Math.Abs(px - _relicStandX) <= 2;
-    }
+        int px;
+        int py;
+        if (!TryGetPlayerXY(out px, out py))
+        {
+            _relicNote = "读不到坐标";
+            return;
+        }
 
-    /// <summary>先停步，停稳后再寻路拉回站位。拉回路上不再停，避免把回程立刻掐掉。</summary>
-    private static void TickRelicExitPullback(long now, int floor, int px, int py)
-    {
-        var sliding = px != _relicCandSeenX || py != _relicCandSeenY;
-        var walkingBack = py > _relicCandSeenY;
-        if (sliding && !walkingBack)
+        if (py < RelicExitStandY)
+        {
+            var stillNorth = py < _relicCandSeenY;
+            if (!_relicExitReturning || stillNorth)
+            {
+                try
+                {
+                    StopTaskNavigation(false);
+                }
+                catch
+                {
+                    // ignore
+                }
+            }
+
+            if (!_relicExitReturning)
+            {
+                _relicExitReturning = true;
+                _relicExitApproachTries++;
+                WriteLog("relic exit overshoot " + px + "," + py
+                         + " try=" + _relicExitApproachTries + "/" + RelicExitApproachMax);
+                if (_relicExitApproachTries >= RelicExitApproachMax)
+                {
+                    StopRelicLoop("没点到出口 NPC " + RelicExitNpcX + "," + RelicExitNpcY);
+                    return;
+                }
+
+                Tip("魔物遗迹：出口朝向重试 " + _relicExitApproachTries + "/3");
+                _relicLastActionMs = 0;
+            }
+            else if (stillNorth)
+            {
+                _relicLastActionMs = 0;
+            }
+
+            _relicExitApproachStep = 0;
+        }
+
+        var ty = _relicExitApproachStep == 0 ? RelicExitViaY : RelicExitStandY;
+        if (px == RelicExitStandX && py == ty)
         {
             try
             {
@@ -35296,43 +36032,85 @@ public static partial class SeqChapterTestUi
             {
                 // ignore
             }
+
+            if (_relicExitApproachStep == 0)
+            {
+                _relicExitReturning = false;
+                _relicExitApproachStep = 1;
+                _relicLastActionMs = 0;
+                _relicCandSeenX = px;
+                _relicCandSeenY = py;
+                _relicCandSinceMs = now;
+                _relicNote = "已到 592,9，再往北走到 592,8";
+                return;
+            }
+
+            RelicEnter(RelicPhaseTalkExit, "出口已到站");
+            return;
         }
 
-        if (sliding)
+        if (_relicExitApproachStep == 0
+            && py < RelicExitViaY
+            && py >= RelicExitStandY
+            && _relicLastActionMs != 0
+            && now - _relicLastActionMs >= 400
+            && px == _relicCandSeenX
+            && py == _relicCandSeenY)
+        {
+            _relicLastActionMs = 0;
+            _relicNote = "先回 592,9 现" + px + "," + py;
+        }
+
+        if (now - _relicPhaseAtMs >= RelicWalkWaitMs)
+        {
+            RetryRelicExitApproach("没走到出口站位");
+            return;
+        }
+
+        var moved = px != _relicCandSeenX || py != _relicCandSeenY;
+        if (moved)
         {
             _relicCandSeenX = px;
             _relicCandSeenY = py;
             _relicCandSinceMs = now;
-            _relicNote = "走过出口 " + _relicStandX + "," + _relicStandY + "，先停下 现" + px + "," + py;
-            return;
         }
 
-        if (_relicCandSinceMs <= 0 || now - _relicCandSinceMs < 300)
+        var needNav = _relicLastActionMs == 0 || (!moved && now - _relicLastActionMs >= RelicNavRetryMs);
+        if (!needNav)
         {
-            _relicNote = "走过出口，等停稳 现" + px + "," + py;
-            return;
-        }
-
-        if (_relicLastActionMs != 0 && now - _relicLastActionMs < 800)
-        {
-            _relicNote = "走过出口，等拉回 现" + px + "," + py;
             return;
         }
 
         string how;
-        if (TryNavigateTo(floor, _relicStandX, _relicStandY, out how))
+        if (TryNavigateTo(RelicMap3, RelicExitStandX, ty, out how))
         {
-            WriteLog("relic exit pullback " + px + "," + py + " -> "
-                     + _relicStandX + "," + _relicStandY + " " + how);
-            _relicNote = "拉回出口 " + _relicStandX + "," + _relicStandY + " 现" + px + "," + py;
+            _relicNote = (ty == RelicExitViaY ? "走向 592,9 " : "走向 592,8 ")
+                         + how + " 现" + px + "," + py
+                         + " 第" + (_relicExitApproachTries + 1) + "/3";
         }
         else
         {
-            _relicNote = "拉回失败 " + how + " 现" + px + "," + py;
+            _relicNote = "出口寻路失败 " + how + " 现" + px + "," + py;
         }
 
         _relicLastActionMs = now;
-        _relicCandSinceMs = now;
+    }
+
+    private static void RetryRelicExitApproach(string reason)
+    {
+        _relicExitApproachTries++;
+        WriteLog("relic exit retry " + _relicExitApproachTries + "/" + RelicExitApproachMax + " " + reason);
+        if (_relicExitApproachTries >= RelicExitApproachMax)
+        {
+            StopRelicLoop("没点到出口 NPC " + RelicExitNpcX + "," + RelicExitNpcY);
+            return;
+        }
+
+        _relicExitApproachStep = 0;
+        _relicExitReturning = false;
+        _relicTalkAttempts = 0;
+        Tip("魔物遗迹：出口朝向重试 " + _relicExitApproachTries + "/3");
+        RelicEnter(RelicPhaseWalkExit, "回 592,9 再朝北走 " + _relicExitApproachTries + "/3");
     }
 
     private static void ApplyRelicCandidate(int index, int px, int py)
@@ -36195,6 +36973,9 @@ public static partial class SeqChapterTestUi
             _relicStandY = RelicExitStandY;
             _relicNpcX = RelicExitNpcX;
             _relicNpcY = RelicExitNpcY;
+            _relicExitApproachStep = 0;
+            _relicExitApproachTries = 0;
+            _relicExitReturning = false;
             RelicEnter(RelicPhaseWalkExit, "已到三层出口 " + px + "," + py);
             return;
         }
@@ -36226,28 +37007,59 @@ public static partial class SeqChapterTestUi
                 // ignore
             }
 
-            if (py < RelicExitStandY
-                || Math.Abs(px - RelicExitStandX) + Math.Abs(py - RelicExitStandY) > 1)
+            if (py < RelicExitStandY)
             {
-                _relicStandX = RelicExitStandX;
-                _relicStandY = RelicExitStandY;
-                _relicNpcX = RelicExitNpcX;
-                _relicNpcY = RelicExitNpcY;
-                RelicEnter(RelicPhaseWalkExit, "出口站位偏了 " + px + "," + py);
-                return;
+                _relicExitReturning = false;
+                _relicExitApproachStep = 1;
             }
+            else
+            {
+                _relicExitApproachStep = 0;
+            }
+
+            RelicEnter(RelicPhaseWalkExit, "出口站位偏了 " + px + "," + py);
+            return;
         }
 
-        if (TickRelicNpcDialogue(
-                now,
-                RelicExitNpcX,
-                RelicExitNpcY,
-                1,
-                "对话已开，选第二项",
-                "没点到出口 NPC " + RelicExitNpcX + "," + RelicExitNpcY))
+        if (IsDialoguePanelOpen() && TryPickFirstDialogueOption(1, false))
         {
             BeginRelicBlueprintBank();
+            return;
         }
+
+        if (_relicTalkAttempts <= 0)
+        {
+            if (now - _relicPhaseAtMs < RelicTalkSettleMs)
+            {
+                _relicNote = "到站等朝向";
+                return;
+            }
+
+            _relicTalkAttempts = 1;
+            _relicLastActionMs = now;
+            var obj = FindRelicNpcObjIndex(RelicExitNpcX, RelicExitNpcY);
+            if (obj >= 0 && FullScriptSendLookNpc(obj))
+            {
+                WriteLog("relic look try=" + (_relicExitApproachTries + 1) + "/" + RelicExitApproachMax
+                         + " obj=" + obj + " @" + RelicExitNpcX + "," + RelicExitNpcY);
+                _relicNote = "已点出口 第" + (_relicExitApproachTries + 1) + "/3";
+            }
+            else
+            {
+                WriteLog("relic look miss @" + RelicExitNpcX + "," + RelicExitNpcY);
+                _relicNote = "未找到出口 NPC";
+            }
+
+            return;
+        }
+
+        if (now - _relicLastActionMs < RelicTalkSettleMs)
+        {
+            _relicNote = "等出口对话";
+            return;
+        }
+
+        RetryRelicExitApproach("对话没开");
     }
 
     private static void BeginRelicBlueprintBank()
