@@ -2,9 +2,9 @@
 # -*- coding: utf-8 -*-
 """序章中控 — 多开 + 监视（state.json）+ 指令 + 交易/分发切页。
 
-指令：打钱 / 日常 / 一键丢弃道具 / 百人 / 噩梦 / 挑战 / 治疗回城 / 一键加点 / 大乱斗报名 / 道具传递 / 开始遇敌 / 停止遇敌 / 一键打卡 / 存钱 / 跳过动画。
+指令：打钱 / 日常 / 一键丢弃道具 / 百人 / 噩梦 / 挑战 / 治疗回城 / 一键加点 / 大乱斗报名 / 道具传递 / 6级宝石传递 / 开始遇敌 / 停止遇敌 / 一键打卡 / 存钱 / 跳过动画。
 交易：多给出方排队→单接收方；回城点2→1000(65,73)；可选超银取/存；全部交易。
-分发：单给出方→多接收方（反向）；超银堆叠 + 单次交易数量（格）；可选超银取/存。
+分发：单给出方→多接收方（反向）；背包堆叠 + 单次交易数量（格）；可选超银取/存。
 
 傻瓜补丁的「启动中控」打的就是本程序。
 """
@@ -26,10 +26,10 @@ sys.path.insert(0, str(SHARED))
 from assistant_common import ipc  # noqa: E402
 from assistant_common.accounts import (  # noqa: E402
     AccountProfile,
-    delete_account,
     find_account_by_phone,
     load_accounts,
     normalize_secondary_code,
+    save_accounts,
     upsert_account,
 )
 from assistant_common.config import get_game_root, load_settings, save_settings, set_game_root  # noqa: E402
@@ -46,6 +46,9 @@ APP_TITLE = "序章中控"
 
 # 官方交易窗口一次最多 20 格。双方背包再空，单笔也不超过这个数。
 TRADE_ONCE_MAX = 20
+
+# 私有脚本：本机中控显示「名称(私有)」。傻瓜包打包时把这行改成 False，这些指令不进包。
+INCLUDE_PRIVATE_SCRIPTS = True
 
 # 自动分窗：每列最多 10 个，阶梯 80px；第 11 个起右移 1200px。一次最多 20 个。
 TILE_STEP_PX = 80
@@ -272,24 +275,33 @@ class CentralControlApp:
         self.cmd_list.configure(yscrollcommand=cmd_scroll.set)
         self.cmd_list.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         cmd_scroll.pack(side=tk.RIGHT, fill=tk.Y)
-        self._cmd_catalog = [
-            ("money", "自动打钱"),
-            ("daily", "做日常"),
-            ("junk_drop", "一键丢弃道具"),
-            ("dojo", "百人"),
-            ("hell", "噩梦百人"),
-            ("crystal", "自动打挑战"),
-            ("flora", "治疗回城"),
-            ("auto_point", "一键加点"),
-            ("brawl", "自动报名大乱斗"),
-            ("item_transfer", "道具传递"),
-            ("start_enc", "开始遇敌"),
-            ("stop_enc", "停止遇敌"),
-            ("fast_punch", "一键打卡"),
-            ("save", "存钱"),
-            ("skip", "打开跳过动画"),
-            ("close", "一键关闭"),
+        # 第三项 True = 私有脚本：本机显示「名称(私有)」，不进傻瓜包。
+        cmd_rows = [
+            ("money", "自动打钱", False),
+            ("daily", "做日常", False),
+            ("junk_drop", "一键丢弃道具", False),
+            ("dojo", "百人", False),
+            ("hell", "噩梦百人", False),
+            ("crystal", "自动打挑战", True),
+            ("flora", "治疗回城", False),
+            ("auto_point", "一键加点", False),
+            ("brawl", "自动报名大乱斗", False),
+            ("item_transfer", "道具传递", False),
+            ("gem6_transfer", "6级宝石传递", True),
+            ("open_book", "开书", True),
+            ("start_enc", "开始遇敌", False),
+            ("stop_enc", "停止遇敌", False),
+            ("fast_punch", "一键打卡", False),
+            ("save", "存钱", False),
+            ("skip", "打开跳过动画", False),
+            ("close", "一键关闭", False),
         ]
+        self._cmd_catalog = []
+        for key, title, private in cmd_rows:
+            if private and not INCLUDE_PRIVATE_SCRIPTS:
+                continue
+            shown = title + "(私有)" if private else title
+            self._cmd_catalog.append((key, shown))
         for _key, title in self._cmd_catalog:
             self.cmd_list.insert(tk.END, title)
         self.cmd_list.selection_set(0)
@@ -899,15 +911,27 @@ class CentralControlApp:
         messagebox.showinfo("完成", f"已更新 {n} 个账号的二级码。", parent=self.root)
 
     def remove_account(self) -> None:
-        sel = self.acc_tree.selection()
+        sel = list(self.acc_tree.selection())
         if not sel:
             messagebox.showwarning("未选择", "请先选择要删除的账号")
             return
-        acc = next((a for a in load_accounts() if a.id == sel[0]), None)
-        name = acc.label if acc else sel[0]
-        if messagebox.askyesno("确认", f"删除账号「{name}」？"):
-            delete_account(sel[0])
-            self.reload_accounts()
+        accounts = load_accounts()
+        by_id = {a.id: a for a in accounts}
+        chosen = [by_id[i] for i in sel if i in by_id]
+        if not chosen:
+            return
+        if len(chosen) == 1:
+            tip = "删除账号「" + (chosen[0].label or chosen[0].phone or chosen[0].id) + "」？"
+        else:
+            names = "\n".join((a.label or a.phone or a.id) for a in chosen[:12])
+            extra = "" if len(chosen) <= 12 else ("\n…等共 " + str(len(chosen)) + " 个")
+            tip = "删除选中的 " + str(len(chosen)) + " 个账号？\n" + names + extra
+        if not messagebox.askyesno("确认", tip, parent=self.root):
+            return
+        drop = {a.id for a in chosen}
+        save_accounts([a for a in accounts if a.id not in drop])
+        self.reload_accounts()
+        self._set_status("已删除 " + str(len(chosen)) + " 个账号")
 
     def launch_selected_account(self) -> None:
         sel = self.acc_tree.selection()
@@ -1352,6 +1376,10 @@ class CentralControlApp:
             self.broadcast_brawl_sign()
         elif key == "item_transfer":
             self.broadcast_item_transfer()
+        elif key == "gem6_transfer":
+            self.broadcast_gem6_transfer()
+        elif key == "open_book":
+            self.broadcast_open_book()
         elif key == "start_enc":
             self.broadcast_start_encounter()
         elif key == "stop_enc":
@@ -1429,6 +1457,12 @@ class CentralControlApp:
             "道具传递", "item_transfer", {"keyword": keyword}
         )
 
+    def broadcast_gem6_transfer(self) -> None:
+        self._broadcast_script("6级宝石传递", "gem6_transfer")
+
+    def broadcast_open_book(self) -> None:
+        self._broadcast_script("开书", "open_book")
+
     def _build_trade_tab(self, tab: ttk.Frame) -> None:
         ttk.Label(
             tab,
@@ -1453,13 +1487,10 @@ class CentralControlApp:
         ttk.Entry(row1, textvariable=self.trade_keyword_var, width=24).pack(
             side=tk.LEFT, padx=(0, 16)
         )
-        ttk.Label(row1, text="超银堆叠", width=10).pack(side=tk.LEFT)
+        ttk.Label(row1, text="背包堆叠", width=10).pack(side=tk.LEFT)
         ttk.Entry(row1, textvariable=self.trade_stack_var, width=6).pack(side=tk.LEFT)
-        ttk.Label(row1, text="(每格上限，总取=空格×堆叠)", foreground="#666").pack(
-            side=tk.LEFT, padx=(6, 0)
-        )
         ttk.Label(
-            row1, text="(每格最多取出数量，默认20)", foreground="#888"
+            row1, text="(背包每格堆叠量，默认20)", foreground="#888"
         ).pack(side=tk.LEFT, padx=(6, 0))
 
         mid = ttk.Frame(frm)
@@ -1560,6 +1591,20 @@ class CentralControlApp:
         )
         self._refresh_trade_windows()
 
+    def _scroll_log_to_end(self, w) -> None:
+        """文字排完再滚。同步 see 时高度还没算出来，会停在顶上。"""
+        def go() -> None:
+            try:
+                w.see(tk.END)
+                w.yview_moveto(1.0)
+            except tk.TclError:
+                pass
+
+        try:
+            w.after_idle(go)
+        except tk.TclError:
+            pass
+
     def _set_trade_result(self, text: str) -> None:
         w = getattr(self, "trade_result", None)
         if w is None:
@@ -1568,6 +1613,7 @@ class CentralControlApp:
         w.delete("1.0", tk.END)
         w.insert(tk.END, text or "")
         w.configure(state=tk.DISABLED)
+        self._scroll_log_to_end(w)
 
     def _trade_paint_sender_row(self, index: int, status: str) -> None:
         """status: wait|run|done|idle"""
@@ -2150,6 +2196,8 @@ class CentralControlApp:
         round_n = 0
         stagnant = 0
         last_sig = None
+        # 上轮双方成交。超银取/存会把格数补回原样，不能据此判卡死。
+        last_round_ok = False
         while round_n < 40:
             if gen != self._trade_gen:
                 return "cancel"
@@ -2264,7 +2312,9 @@ class CentralControlApp:
                 return "empty"
 
             sig = (n_a, empty_b)
-            if sig == last_sig:
+            # 堆叠 999、总量超过单次约 2 万时要多轮。超银把背包补满后格数每轮都一样。
+            bank_cycle = last_round_ok and (from_bank or to_bank)
+            if sig == last_sig and not bank_cycle:
                 stagnant += 1
                 if stagnant >= 2:
                     lines.append(
@@ -2274,8 +2324,16 @@ class CentralControlApp:
                     self.root.after(0, paint)
                     return "fail"
             else:
+                if sig == last_sig and bank_cycle:
+                    lines.append(
+                        "格数仍是 "
+                        + str(n_a) + "/" + str(empty_b)
+                        + "，上轮已成交（超银周转），继续"
+                    )
+                    self.root.after(0, paint)
                 stagnant = 0
             last_sig = sig
+            last_round_ok = False
 
             before_b = ipc.read_state(b_iid) or {}
             before_unix_b = int(before_b.get("ctrl_unix") or 0)
@@ -2370,6 +2428,7 @@ class CentralControlApp:
                     )
                     self.root.after(0, paint)
 
+            last_round_ok = True
             lines.append(
                 name_a + " 第" + str(round_n) + "轮完成 交易" + str(n) + "格"
             )
@@ -2621,7 +2680,7 @@ class CentralControlApp:
     # ===== 分发（一对多：单给出方 → 多接收方）=====
     #
     # 与「交易」相反：右边选一个分发者，左边排队多个被分发对象。
-    # 参数：超银堆叠（取仓每格上限）+ 单次交易数量（每个接收方目标交几格）。
+    # 参数：背包堆叠（背包每格堆叠量）+ 单次交易数量（每个接收方目标交几格）。
     # 例：堆叠20、数量10、对方空格5 → 交 2 轮，每轮 5×20；未勾选存超银则第2轮空格不足，软失败并继续下一人。
 
     def _build_dist_tab(self, tab: ttk.Frame) -> None:
@@ -2647,7 +2706,7 @@ class CentralControlApp:
         ttk.Entry(row1, textvariable=self.dist_keyword_var, width=20).pack(
             side=tk.LEFT, padx=(0, 12)
         )
-        ttk.Label(row1, text="超银堆叠", width=8).pack(side=tk.LEFT)
+        ttk.Label(row1, text="背包堆叠", width=8).pack(side=tk.LEFT)
         ttk.Entry(row1, textvariable=self.dist_stack_var, width=5).pack(side=tk.LEFT)
         ttk.Label(row1, text="单次交易数量", width=12).pack(side=tk.LEFT, padx=(12, 0))
         ttk.Entry(row1, textvariable=self.dist_qty_var, width=5).pack(side=tk.LEFT)
@@ -2758,6 +2817,7 @@ class CentralControlApp:
         w.delete("1.0", tk.END)
         w.insert(tk.END, text or "")
         w.configure(state=tk.DISABLED)
+        self._scroll_log_to_end(w)
 
     def _dist_paint_recv_row(self, index: int, status: str) -> None:
         lb = getattr(self, "dist_recv_list", None)
