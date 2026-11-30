@@ -7,12 +7,13 @@ alwaysApply: true
 
 ## 铁律
 
-**Agent 不得直接修改游戏客户端文件。** 包括但不限于：
+**默认不手改游戏文件，也不把 patcher 指到任意路径。** 客户端改完要进游戏时，只走 cross 根的 `python tools/workflow.py repatch`（用户 2026-11-07 约定：改完默认打，不必再等一句「打补丁」）。
 
-- `cg37_Data/assets/hotfixdata/hotfix.dll.bytes`
-- 除首次引导外，不得替用户创建/覆盖 `.orig`（应提示用户在 GUI 点「创建 .orig 备份」）
+仍然禁止：
 
-补丁写入游戏 **只能由用户** 通过 `魔力宝贝序章补丁/启动补丁GUI.bat`（或 GUI 同目录脚本）自行完成。
+- 对 `cg37_Data/assets/hotfixdata/hotfix.dll.bytes` 用 `apply_combo_patch.py`、Cecil `Write` 或其它旁路覆盖
+- 写 crosscopy、桥接目录
+- 除首次引导外，替用户创建/覆盖 `.orig`
 
 ## Agent 职责范围
 
@@ -35,7 +36,7 @@ alwaysApply: true
 
 ## 禁止事项
 
-- 不要运行 `apply_combo_patch.py` 且输出指向游戏真实 `hotfix.dll.bytes`（除非用户明确要求 Agent 代打，默认不做）。
+- 不要运行 `apply_combo_patch.py` 且输出指向游戏真实 `hotfix.dll.bytes`。进游戏用 `python tools/workflow.py repatch`。
 - 不要用 Cecil `AssemblyDefinition.Write` 产出 hotfix（见开发指南）。
 - 不要把 Crossgate 路径/体积常量硬编码到序章 GUI（`EXPECTED_SIZE` 随版本更新，当前见 `patch_common.py`；`cg37_Data`）。
 

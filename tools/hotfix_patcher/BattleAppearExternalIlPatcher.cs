@@ -797,6 +797,40 @@ internal static class BattleAppearExternalIlPatcher
     /// <summary>
     /// 每个 ret 前：GetType→必要时 LoadBytes/Assembly.Load→Invoke OnBattleCharsReceived；try/catch。
     /// </summary>
+    private static void ExpandShortBranches(MethodBody body)
+    {
+        foreach (var ins in body.Instructions)
+        {
+            var expanded = ExpandBranch(ins.OpCode);
+            if (expanded != null)
+            {
+                ins.OpCode = expanded.Value;
+            }
+        }
+    }
+
+    private static OpCode? ExpandBranch(OpCode op)
+    {
+        return op.Code switch
+        {
+            Code.Br_S => OpCodes.Br,
+            Code.Brfalse_S => OpCodes.Brfalse,
+            Code.Brtrue_S => OpCodes.Brtrue,
+            Code.Beq_S => OpCodes.Beq,
+            Code.Bge_S => OpCodes.Bge,
+            Code.Bgt_S => OpCodes.Bgt,
+            Code.Ble_S => OpCodes.Ble,
+            Code.Blt_S => OpCodes.Blt,
+            Code.Bne_Un_S => OpCodes.Bne_Un,
+            Code.Bge_Un_S => OpCodes.Bge_Un,
+            Code.Bgt_Un_S => OpCodes.Bgt_Un,
+            Code.Ble_Un_S => OpCodes.Ble_Un,
+            Code.Blt_Un_S => OpCodes.Blt_Un,
+            Code.Leave_S => OpCodes.Leave,
+            _ => null,
+        };
+    }
+
     private static void InjectHook(MethodDefinition method, ModuleDefinition module)
     {
         var body = method.Body;
@@ -808,6 +842,10 @@ internal static class BattleAppearExternalIlPatcher
         var getMethod = BridgeLoaderIlBuilder.ImportTypeGetMethodPublic(module);
         var invoke = BridgeLoaderIlBuilder.ImportMethodInvokePublic(module);
         var exceptionType = new TypeReference("System", "Exception", module, module.TypeSystem.CoreLibrary);
+
+        // 插在每个 ret 前。官方开头是 brtrue.s/brfalse.s 跳到第一个 ret，
+        // 短跳转跨不过这段钩子，进战斗就会跳进钩子中间并写坏内存。先改成长跳转。
+        ExpandShortBranches(body);
 
         body.InitLocals = true;
         var typeVar = new VariableDefinition(getTypeStatic.ReturnType);

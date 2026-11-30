@@ -2,9 +2,10 @@
 # -*- coding: utf-8 -*-
 """序章中控 — 多开 + 监视（state.json）+ 指令 + 交易/分发切页。
 
-指令：打钱 / 日常 / 一键丢弃道具 / 百人 / 噩梦 / 挑战 / 治疗回城 / 一键加点 / 大乱斗报名 / 道具传递 / 6级宝石传递 / 开始遇敌 / 停止遇敌 / 一键打卡 / 存钱 / 跳过动画。
+指令：打钱 / 日常 / 一键丢弃道具 / 一键合成宠装 / 百人 / 噩梦 / 挑战 / 治疗回城 / 一键加点 / 大乱斗报名 / 道具传递 / 道具分发 / 6级宝石传递 / 开始遇敌 / 停止遇敌 / 一键打卡 / 存钱 / 跳过动画。
 交易：多给出方排队→单接收方；回城点2→1000(65,73)；可选超银取/存；全部交易。
 分发：单给出方→多接收方（反向）；背包堆叠 + 单次交易数量（格）；可选超银取/存。
+宠装交易：多个账号把身上的宠装交易给一个账号，每收到一轮就合成，直到其它号空了或接收方满了。
 
 傻瓜补丁的「启动中控」打的就是本程序。
 """
@@ -24,6 +25,16 @@ SHARED = Path(__file__).resolve().parents[2] / "序章助手共享"
 sys.path.insert(0, str(SHARED))
 
 from assistant_common import ipc  # noqa: E402
+from assistant_common.baptism_view import (  # noqa: E402
+    KeepRuleEditor,
+    active_rules,
+    bag_slot,
+    failing_grids,
+    format_baptism_view,
+    load_saved_rules,
+    show_bag_slots,
+)
+from assistant_common.pet_equip_view import paint_pet_equip_view  # noqa: E402
 from assistant_common.accounts import (  # noqa: E402
     AccountProfile,
     find_account_by_phone,
@@ -33,6 +44,13 @@ from assistant_common.accounts import (  # noqa: E402
     upsert_account,
 )
 from assistant_common.config import get_game_root, load_settings, save_settings, set_game_root  # noqa: E402
+from assistant_common.escort_tab import EscortTab, list_red_targets  # noqa: E402
+from assistant_common.shop_tab import ShopTab  # noqa: E402
+from assistant_common.nav_tab import NavTab  # noqa: E402
+from assistant_common.skill_tab import SkillTab  # noqa: E402
+from assistant_common.guild_cycle_tab import GuildCycleTab  # noqa: E402
+from assistant_common.stowaway_tab import StowawayTab  # noqa: E402
+from assistant_common.stowaway2_tab import Stowaway2Tab  # noqa: E402
 from assistant_common.game import GameInstance, find_game_processes, launch_game  # noqa: E402
 from assistant_common.patch_bridge import is_mini_bridge_ready  # noqa: E402
 from assistant_common.single_instance import (  # noqa: E402
@@ -47,19 +65,76 @@ APP_TITLE = "序章中控"
 # 官方交易窗口一次最多 20 格。双方背包再空，单笔也不超过这个数。
 TRADE_ONCE_MAX = 20
 
-# 私有脚本：本机中控显示「名称(私有)」。傻瓜包打包时把这行改成 False，这些指令不进包。
+# 私有脚本：本机中控显示「名称(私有)」并标深红色。傻瓜包打包时把这行改成 False，这些指令不进包。
 INCLUDE_PRIVATE_SCRIPTS = True
 
-# 自动分窗：每列最多 10 个，阶梯 80px；第 11 个起右移 1200px。一次最多 20 个。
+# 一键召唤切页：高阶版和自用版保留。融合版打包时改成 False。
+INCLUDE_SUMMON_TAB = True
+
+# 挂机面板可前往/传送的点。Id, 名字, 等级下限, 等级上限, WayId, 落点 floor, x, y。
+HANG_NAV_POINTS = (
+    (1, "哈巴鲁洞穴", 1, 10, 1001, 11003, 29, 26),
+    (2, "奇怪的洞窟怪", 10, 20, 1002, 52140, 27, 46),
+    (3, "灵堂", 10, 20, 1003, 52018, 18, 16),
+    (4, "索奇亚海底洞窟", 20, 30, 1004, 15005, 13, 15),
+    (5, "深绿的山道", 20, 30, 1005, 52830, 17, 15),
+    (6, "布朗山", 30, 40, 1006, 52709, 16, 17),
+    (7, "内心", 30, 40, 1007, 30192, 7, 8),
+    (8, "雪山", 40, 45, 1008, 52418, 12, 25),
+    (9, "坎村门口", 40, 45, 1009, 33000, 603, 292),
+    (10, "炎之洞窟", 45, 50, 1010, 52223, 39, 12),
+    (11, "史莱姆临时住所", 50, 60, 1011, 32046, 61, 247),
+    (12, "水之洞窟", 60, 70, 1012, 52057, 25, 23),
+    (13, "动物园实验室", 60, 70, 1013, 52764, 64, 45),
+    (14, "布朗山(旧道)", 70, 80, 1014, 52737, 21, 26),
+    (15, "麦尼洞窟", 70, 80, 1015, 43980, 27, 20),
+    (16, "半山腰", 70, 80, 40105, 60238, 37, 21),
+    (17, "遗迹1楼", 80, 90, 1016, 33600, 10, 25),
+    (18, "螺旋之塔", 90, 110, 1017, 60346, 23, 4),
+    (19, "柯村", 110, 120, 1018, 32087, 330, 255),
+    (20, "弗利德岛", 80, 90, 1019, 32201, 168, 91),
+    (21, "弗利德岛", 90, 110, 1020, 32201, 135, 271),
+)
+
+
+def _hang_nav_label(row: tuple) -> str:
+    return f"{row[2]}-{row[3]} {row[1]}"
+
+
+# 挂机切页村庄传送。Id, 岛屿, 名字。协议 SendMisc("村庄传送", Id)。
+VILLAGE_WARP_POINTS = (
+    (1, "芙蕾雅岛", "法兰城"),
+    (2, "芙蕾雅岛", "伊尔村"),
+    (3, "芙蕾雅岛", "圣拉鲁卡村"),
+    (4, "芙蕾雅岛", "亚留特村"),
+    (5, "芙蕾雅岛", "维诺亚村"),
+    (6, "索奇亚岛", "奇利村"),
+    (7, "索奇亚岛", "加纳村"),
+    (8, "莎莲娜岛", "杰诺瓦镇"),
+    (9, "莎莲娜岛", "蒂娜村"),
+    (10, "莎莲娜岛", "阿巴尼斯村"),
+    (11, "米尔阁斯岛", "阿凯鲁法村"),
+    (12, "库鲁克斯岛", "哥拉尔镇"),
+    (13, "杰诺姆岛", "蕾娜村"),
+    (14, "德威特岛", "克瑞村"),
+    (15, "德威特岛", "尼维尔海村"),
+    (16, "德威特岛", "摩顿村"),
+)
+
+
+def _village_warp_label(row: tuple) -> str:
+    return f"{row[1]} {row[2]}"
+
+# 自动分窗：每列最多 10 个，阶梯 80px；第 11 个起右移 600px。一次最多 30 个。
 TILE_STEP_PX = 80
-TILE_COL_OFFSET_PX = 1200
+TILE_COL_OFFSET_PX = 600
 TILE_PER_COL = 10
-TILE_MAX_WINDOWS = 20
+TILE_MAX_WINDOWS = 30
 TILE_WAIT_HWND_SEC = 45
 
 
 def _tile_xy(index: int) -> tuple[int, int]:
-    """index 从 0 起：第 1 个 (0,0)，第 2 个 (80,80)…；第 11 个 (1200,0)。"""
+    """index 从 0 起：第 1 个 (0,0)，第 2 个 (80,80)…；第 11 个 (600,0)。"""
     col = index // TILE_PER_COL
     row = index % TILE_PER_COL
     return col * TILE_COL_OFFSET_PX + row * TILE_STEP_PX, row * TILE_STEP_PX
@@ -215,11 +290,49 @@ class CentralControlApp:
         tab_cmd = ttk.Frame(notebook, padding=8)
         tab_trade = ttk.Frame(notebook, padding=8)
         tab_dist = ttk.Frame(notebook, padding=8)
+        tab_pet_trade = ttk.Frame(notebook, padding=8)
+        tab_pet_view = ttk.Frame(notebook, padding=8)
+        tab_escort = ttk.Frame(notebook, padding=8)
+        tab_nav = ttk.Frame(notebook, padding=8)
+        tab_skill = ttk.Frame(notebook, padding=8)
+        tab_guild = ttk.Frame(notebook, padding=8)
+        tab_stow = ttk.Frame(notebook, padding=8)
+        tab_stow2 = ttk.Frame(notebook, padding=8)
         notebook.add(tab_multi, text="多开")
         notebook.add(tab_watch, text="监视")
         notebook.add(tab_cmd, text="指令")
+        tab_gather = ttk.Frame(notebook, padding=8)
+        notebook.add(tab_gather, text="一键采集")
         notebook.add(tab_trade, text="交易")
         notebook.add(tab_dist, text="分发")
+        notebook.add(tab_pet_trade, text="宠装交易")
+        tab_gold_pet = ttk.Frame(notebook, padding=8)
+        notebook.add(tab_pet_view, text="宠装查看")
+        tab_baptism = ttk.Frame(notebook, padding=8)
+        notebook.add(tab_baptism, text="洗礼查看")
+        notebook.add(tab_gold_pet, text="金银卡宠")
+        notebook.add(tab_escort, text="护航")
+        tab_shop = ttk.Frame(notebook, padding=8)
+        notebook.add(tab_shop, text="商店")
+        self._summon_tab = None
+        if INCLUDE_SUMMON_TAB:
+            tab_summon = ttk.Frame(notebook, padding=8)
+            notebook.add(tab_summon, text="一键召唤")
+            self._summon_tab = tab_summon
+        notebook.add(tab_nav, text="一键导航")
+        notebook.add(tab_skill, text="技能管理")
+        notebook.add(tab_guild, text="加签退公会")
+        self.guild_cycle_panel = None
+        self._guild_cycle_tab_index = notebook.index(tab_guild)
+        self.stowaway_panel = None
+        self.stowaway2_panel = None
+        self._stow_tab_index = -1
+        self._stow2_tab_index = -1
+        if INCLUDE_PRIVATE_SCRIPTS:
+            notebook.add(tab_stow, text="偷渡(私有)")
+            notebook.add(tab_stow2, text="偷渡2(私有)")
+            self._stow_tab_index = notebook.index(tab_stow)
+            self._stow2_tab_index = notebook.index(tab_stow2)
         self._notebook = notebook
 
         ttk.Label(
@@ -263,56 +376,123 @@ class CentralControlApp:
         ttk.Button(cmd_left, text="启动", command=self._start_selected_cmd).pack(
             side=tk.BOTTOM, fill=tk.X, pady=(8, 0)
         )
-        cmd_list_wrap = ttk.Frame(cmd_left)
-        cmd_list_wrap.pack(fill=tk.BOTH, expand=True, pady=(4, 0))
-        self.cmd_list = tk.Listbox(
-            cmd_list_wrap,
-            exportselection=False,
-            activestyle="dotbox",
-            font=("Microsoft YaHei UI", 11),
-        )
-        cmd_scroll = ttk.Scrollbar(cmd_list_wrap, orient=tk.VERTICAL, command=self.cmd_list.yview)
-        self.cmd_list.configure(yscrollcommand=cmd_scroll.set)
-        self.cmd_list.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        cmd_scroll.pack(side=tk.RIGHT, fill=tk.Y)
+        self.cmd_book = ttk.Notebook(cmd_left)
+        self.cmd_book.pack(fill=tk.BOTH, expand=True, pady=(4, 0))
+        cmd_page_normal = ttk.Frame(self.cmd_book)
+        cmd_page_risk = ttk.Frame(self.cmd_book)
+        self.cmd_book.add(cmd_page_normal, text="普通")
+        self.cmd_book.add(cmd_page_risk, text="慎用")
+        self.cmd_list_normal = self._make_cmd_list(cmd_page_normal)
+        self.cmd_list_risk = self._make_cmd_list(cmd_page_risk)
+        self.cmd_book.bind("<<NotebookTabChanged>>", self._on_cmd_book_tab)
         # 第三项 True = 私有脚本：本机显示「名称(私有)」，不进傻瓜包。
         cmd_rows = [
             ("money", "自动打钱", False),
             ("daily", "做日常", False),
+            ("battle_pass", "一键领取战令", False),
+            ("level_gift", "领取等级礼包", False),
+            ("gift_code", "领礼包码", False),
             ("junk_drop", "一键丢弃道具", False),
+            ("pet_equip_compose", "一键合成宠装", False),
+            ("ore_bar", "交换矿条", False),
+            ("area_extract_once", "一键采集提取", False),
+            ("area_delete_once", "一键采集删除", False),
             ("dojo", "百人", False),
             ("hell", "噩梦百人", False),
-            ("crystal", "自动打挑战", True),
+            ("crystal", "自动打挑战（慎用）", False),
+            ("brown", "大布朗", False),
+            ("pet_split", "分宠（慎用）", False),
+            ("gold_pet_recycle", "队长回收金卡宠（慎用）", False),
+            ("silver_pet_recycle", "队长回收银卡宠（慎用）", False),
+            ("hang_nav", "挂机与传送（慎用）", False),
+            ("village_warp", "村庄传送", True),
+            ("baptism_prep", "洗礼预备（慎用）", False),
+            ("sell_stone", "无月卡卖石头（慎用）", False),
+            ("switch_captain", "切换队长（慎用）", False),
+            ("hp_pool", "打开血魔池（慎用）", False),
+            ("login_gate", "回登入点（慎用）", False),
+            ("overlap_all", "一键重叠（慎用）", False),
+            ("bag_expand", "一键开背包（慎用）", False),
+            ("job_upgrade", "一键进阶（慎用）", False),
+            ("guild_join", "加入公会（慎用）", False),
+            ("guild_quit", "退出公会（慎用）", False),
+            ("guild_sign", "公会签到（慎用）", False),
             ("flora", "治疗回城", False),
             ("auto_point", "一键加点", False),
             ("brawl", "自动报名大乱斗", False),
             ("item_transfer", "道具传递", False),
+            ("item_distribute", "道具分发", False),
             ("gem6_transfer", "6级宝石传递", True),
-            ("open_book", "开书", True),
+            ("gem7_transfer", "7级宝石传递", True),
+            ("karamay", "去克拉玛依", True),
+            ("ninja_job", "转职忍者", True),
+            ("crystal_elem", "改水晶元素", True),
+            ("ninja_point", "一键忍者加点（慎用）", False),
+            ("free_reset", "免费重置（慎用）", False),
+            ("named_drop", "丢弃指定道具（慎用）", False),
+            ("named_use", "使用指定道具（慎用）", False),
+            ("month_card", "一键设置月卡（慎用）", False),
+            ("pet_equip_pipe", "宠装传递合成", False),
+            ("escort_battle", "一键护航战斗", False),
             ("start_enc", "开始遇敌", False),
             ("stop_enc", "停止遇敌", False),
             ("fast_punch", "一键打卡", False),
+            ("switch_line", "一键换线", False),
             ("save", "存钱", False),
+            ("split_gold", "分钱", False),
+            ("coin_box", "魔币换箱（慎用）", False),
             ("skip", "打开跳过动画", False),
             ("close", "一键关闭", False),
         ]
-        self._cmd_catalog = []
+        self._cmd_catalog_normal = []
+        self._cmd_catalog_risk = []
         for key, title, private in cmd_rows:
             if private and not INCLUDE_PRIVATE_SCRIPTS:
                 continue
             shown = title + "(私有)" if private else title
-            self._cmd_catalog.append((key, shown))
-        for _key, title in self._cmd_catalog:
-            self.cmd_list.insert(tk.END, title)
-        self.cmd_list.selection_set(0)
-        self.cmd_list.bind("<<ListboxSelect>>", lambda _e: self._on_cmd_select())
-        self.cmd_list.bind("<Double-Button-1>", lambda _e: self._start_selected_cmd())
+            high = private or "（慎用）" in title
+            catalog = self._cmd_catalog_risk if high else self._cmd_catalog_normal
+            box = self.cmd_list_risk if high else self.cmd_list_normal
+            catalog.append((key, shown))
+            box.insert(tk.END, shown)
+            if high:
+                box.itemconfig(tk.END, foreground="#8B0000")
+        for box in (self.cmd_list_normal, self.cmd_list_risk):
+            if box.size() > 0:
+                box.selection_set(0)
+            box.bind("<<ListboxSelect>>", lambda _e: self._on_cmd_select())
+            box.bind("<Double-Button-1>", lambda _e: self._start_selected_cmd())
 
         self.dojo_layer_var = tk.StringVar(value="31")
+        self.switch_line_var = tk.StringVar(value="1")
+        self.switch_captain_var = tk.StringVar(
+            value=str(_cfg0.get("central_switch_captain") or "2")
+        )
+        self.bag_expand_var = tk.StringVar(
+            value=str(_cfg0.get("central_bag_expand") or "40")
+        )
+        self.guild_id_var = tk.StringVar(
+            value=str(_cfg0.get("central_guild_id") or "")
+        )
         self.hell_layer_var = tk.StringVar(value="2")
         self.crystal_diff_var = tk.StringVar(value="2")
         self.item_transfer_keyword_var = tk.StringVar(
             value=str(_cfg0.get("central_item_transfer_keyword") or "五仁")
+        )
+        self.item_distribute_keyword_var = tk.StringVar(
+            value=str(_cfg0.get("central_item_distribute_keyword") or "")
+        )
+        _dist_use_raw = _cfg0.get("central_item_distribute_use", False)
+        if isinstance(_dist_use_raw, str):
+            _dist_use_on = _dist_use_raw.strip().lower() in ("1", "true", "yes")
+        else:
+            _dist_use_on = bool(_dist_use_raw)
+        self.item_distribute_use_var = tk.BooleanVar(value=_dist_use_on)
+        self.named_item_keyword_var = tk.StringVar(
+            value=str(_cfg0.get("central_named_item_keyword") or "")
+        )
+        self.gift_code_var = tk.StringVar(
+            value=str(_cfg0.get("central_gift_code") or "")
         )
         self.trade_keyword_var = tk.StringVar(
             value=str(_cfg0.get("central_trade_keyword") or _cfg0.get("central_item_trade_keyword") or "五仁")
@@ -356,11 +536,206 @@ class CentralControlApp:
         self.dist_add_recv_var = tk.StringVar(value="")
         self.dist_sender_var = tk.StringVar(value="")
         self._dist_recv_entries: list[dict] = []
+        self.pet_trade_lock_pos_var = tk.BooleanVar(
+            value=bool(_cfg0.get("central_pet_trade_lock_pos", False))
+        )
+        self.pet_trade_add_sender_var = tk.StringVar(value="")
+        self.pet_trade_receiver_var = tk.StringVar(value="")
+        self._pet_trade_sender_entries: list[dict] = []
         self.cmd_param = ttk.Frame(cmd_left)
         self.cmd_param_label = ttk.Label(self.cmd_param, text="层数")
         self.cmd_param_label.pack(side=tk.LEFT)
         self.cmd_layer_entry = ttk.Entry(self.cmd_param, width=16)
         self.cmd_layer_entry.pack(side=tk.LEFT, padx=(6, 0))
+        _store_raw = _cfg0.get("central_pet_pipe_store_high", False)
+        if isinstance(_store_raw, str):
+            _store_high = _store_raw.strip().lower() in ("1", "true", "yes")
+        else:
+            _store_high = bool(_store_raw)
+        self.pet_pipe_store_var = tk.BooleanVar(value=_store_high)
+        self.pet_pipe_store_check = ttk.Checkbutton(
+            self.cmd_param,
+            text="将3级以上宠装存入仓库",
+            variable=self.pet_pipe_store_var,
+            command=self._save_pet_pipe_store,
+        )
+        _compose_raw = _cfg0.get("central_escort_compose", False)
+        if isinstance(_compose_raw, str):
+            _compose_on = _compose_raw.strip().lower() in ("1", "true", "yes")
+        else:
+            _compose_on = bool(_compose_raw)
+        self.escort_compose_var = tk.BooleanVar(value=_compose_on)
+        self.escort_compose_check = ttk.Checkbutton(
+            self.cmd_param,
+            text="宠装自动合成",
+            variable=self.escort_compose_var,
+            command=self._save_escort_compose,
+        )
+        _repair_raw = _cfg0.get("central_month_card_repair", False)
+        if isinstance(_repair_raw, str):
+            _repair_on = _repair_raw.strip().lower() in ("1", "true", "yes")
+        else:
+            _repair_on = bool(_repair_raw)
+        self.month_card_repair_var = tk.BooleanVar(value=_repair_on)
+        self.month_card_repair_check = ttk.Checkbutton(
+            self.cmd_param,
+            text="打开自动维修",
+            variable=self.month_card_repair_var,
+            command=self._save_month_card_repair,
+        )
+        _cap_raw = _cfg0.get("central_named_use_captain", False)
+        if isinstance(_cap_raw, str):
+            _cap_on = _cap_raw.strip().lower() in ("1", "true", "yes")
+        else:
+            _cap_on = bool(_cap_raw)
+        self.named_use_captain_var = tk.BooleanVar(value=_cap_on)
+        self.named_use_captain_check = ttk.Checkbutton(
+            self.cmd_param,
+            text="队长",
+            variable=self.named_use_captain_var,
+            command=self._save_named_use_captain,
+        )
+        _claim_raw = _cfg0.get("central_guild_claim_award", False)
+        if isinstance(_claim_raw, str):
+            _claim_on = _claim_raw.strip().lower() in ("1", "true", "yes")
+        else:
+            _claim_on = bool(_claim_raw)
+        self.guild_claim_var = tk.BooleanVar(value=_claim_on)
+        self.guild_claim_check = ttk.Checkbutton(
+            self.cmd_param,
+            text="领进度奖励",
+            variable=self.guild_claim_var,
+            command=self._save_guild_claim,
+        )
+        _hammer_raw = _cfg0.get("central_bag_expand_hammer", False)
+        if isinstance(_hammer_raw, str):
+            _hammer_on = _hammer_raw.strip().lower() in ("1", "true", "yes")
+        else:
+            _hammer_on = bool(_hammer_raw)
+        self.bag_expand_hammer_var = tk.BooleanVar(value=_hammer_on)
+        self.bag_expand_hammer_check = ttk.Checkbutton(
+            self.cmd_param,
+            text="只使用锤子",
+            variable=self.bag_expand_hammer_var,
+            command=self._save_bag_expand_hammer,
+        )
+        _take_raw = _cfg0.get("central_save_gold_captain_take", False)
+        if isinstance(_take_raw, str):
+            _take_on = _take_raw.strip().lower() in ("1", "true", "yes")
+        else:
+            _take_on = bool(_take_raw)
+        self.save_gold_captain_take_var = tk.BooleanVar(value=_take_on)
+        self.save_gold_captain_take_check = ttk.Checkbutton(
+            self.cmd_param,
+            text="队长取钱",
+            variable=self.save_gold_captain_take_var,
+            command=self._save_save_gold_captain_take,
+        )
+        self.split_gold_var = tk.StringVar(
+            value=str(_cfg0.get("central_split_gold") or "")
+        )
+        self.crystal_earth_var = tk.StringVar(value=str(_cfg0.get("central_crystal_earth") or ""))
+        self.crystal_water_var = tk.StringVar(value=str(_cfg0.get("central_crystal_water") or ""))
+        self.crystal_fire_var = tk.StringVar(value=str(_cfg0.get("central_crystal_fire") or ""))
+        self.crystal_wind_var = tk.StringVar(value=str(_cfg0.get("central_crystal_wind") or ""))
+        self.crystal_elem_frame = ttk.Frame(self.cmd_param)
+        for _lab, _var in (
+            ("地", self.crystal_earth_var),
+            ("水", self.crystal_water_var),
+            ("火", self.crystal_fire_var),
+            ("风", self.crystal_wind_var),
+        ):
+            ttk.Label(self.crystal_elem_frame, text=_lab).pack(side=tk.LEFT, padx=(6, 0))
+            ttk.Entry(self.crystal_elem_frame, width=4, textvariable=_var).pack(side=tk.LEFT)
+        _box10_raw = _cfg0.get("central_coin_box_allow10", False)
+        if isinstance(_box10_raw, str):
+            _box10_on = _box10_raw.strip().lower() in ("1", "true", "yes")
+        else:
+            _box10_on = bool(_box10_raw)
+        self.coin_box_allow10_var = tk.BooleanVar(value=_box10_on)
+        self.coin_box_allow10_check = ttk.Checkbutton(
+            self.cmd_param,
+            text="换10W",
+            variable=self.coin_box_allow10_var,
+            command=self._save_coin_box_allow10,
+        )
+        self.item_distribute_use_check = ttk.Checkbutton(
+            self.cmd_param,
+            text="收到后使用",
+            variable=self.item_distribute_use_var,
+            command=self._save_item_distribute_use,
+        )
+        _flora_raw = _cfg0.get("central_flora_town_only", False)
+        if isinstance(_flora_raw, str):
+            _flora_town = _flora_raw.strip().lower() in ("1", "true", "yes")
+        else:
+            _flora_town = bool(_flora_raw)
+        self.flora_town_only_var = tk.BooleanVar(value=_flora_town)
+        self.flora_town_only_check = ttk.Checkbutton(
+            self.cmd_param,
+            text="仅回城",
+            variable=self.flora_town_only_var,
+            command=self._save_flora_town_only,
+        )
+        _hang_raw = _cfg0.get("central_hang_transmit", False)
+        if isinstance(_hang_raw, str):
+            _hang_on = _hang_raw.strip().lower() in ("1", "true", "yes")
+        else:
+            _hang_on = bool(_hang_raw)
+        self.hang_nav_transmit_var = tk.BooleanVar(value=_hang_on)
+        self.hang_nav_transmit_check = ttk.Checkbutton(
+            self.cmd_param,
+            text="传送",
+            variable=self.hang_nav_transmit_var,
+        )
+        try:
+            _hang_saved = int(_cfg0.get("central_hang_nav_id") or 1)
+        except (TypeError, ValueError):
+            _hang_saved = 1
+        _hang_labels = [_hang_nav_label(row) for row in HANG_NAV_POINTS]
+        _hang_index = 0
+        for _i, _row in enumerate(HANG_NAV_POINTS):
+            if _row[0] == _hang_saved:
+                _hang_index = _i
+                break
+        self.hang_nav_combo = ttk.Combobox(
+            self.cmd_param,
+            width=18,
+            state="readonly",
+            values=_hang_labels,
+        )
+        self.hang_nav_combo.current(_hang_index)
+        try:
+            _village_saved = int(_cfg0.get("central_village_warp_id") or 1)
+        except (TypeError, ValueError):
+            _village_saved = 1
+        _village_labels = [_village_warp_label(row) for row in VILLAGE_WARP_POINTS]
+        _village_index = 0
+        for _i, _row in enumerate(VILLAGE_WARP_POINTS):
+            if _row[0] == _village_saved:
+                _village_index = _i
+                break
+        self.village_warp_combo = ttk.Combobox(
+            self.cmd_param,
+            width=22,
+            state="readonly",
+            values=_village_labels,
+        )
+        self.village_warp_combo.current(_village_index)
+        self.hp_pool_modes = ("全队开", "全队关", "队长开队员关")
+        try:
+            _hp_mode = int(_cfg0.get("central_hp_pool") or 1)
+        except (TypeError, ValueError):
+            _hp_mode = 1
+        if _hp_mode < 1 or _hp_mode > 3:
+            _hp_mode = 1
+        self.hp_pool_combo = ttk.Combobox(
+            self.cmd_param,
+            width=16,
+            state="readonly",
+            values=self.hp_pool_modes,
+        )
+        self.hp_pool_combo.current(_hp_mode - 1)
 
         ttk.Label(cmd_right, text="日志").pack(anchor=tk.W)
         self.cmd_result = tk.Text(cmd_right, wrap=tk.WORD, state=tk.DISABLED)
@@ -369,7 +744,48 @@ class CentralControlApp:
         self._on_cmd_select()
         self._build_trade_tab(tab_trade)
         self._build_dist_tab(tab_dist)
+        self._build_pet_trade_tab(tab_pet_trade)
+        self._build_pet_view_tab(tab_pet_view)
+        self._build_baptism_view_tab(tab_baptism)
+        self._build_gold_pet_tab(tab_gold_pet)
+        self._build_gather_tab(tab_gather)
         self.monitor = MonitorTab(tab_watch, self.root)
+        self.escort_panel = EscortTab(
+            tab_escort,
+            self.root,
+            self.monitor,
+            self.cmd_delay_base_var,
+            self.cmd_delay_float_var,
+            self._cmd_gap_seconds,
+        )
+        self.shop_panel = ShopTab(
+            tab_shop,
+            self.root,
+            self.monitor,
+            self._cmd_gap_seconds,
+        )
+        if self._summon_tab is not None:
+            self._build_summon_tab(self._summon_tab)
+        self.nav_panel = NavTab(
+            tab_nav,
+            self.root,
+            self._cmd_targets,
+            self._cmd_gap_seconds,
+            self.cmd_delay_base_var,
+            self.cmd_delay_float_var,
+        )
+        self.skill_panel = SkillTab(
+            tab_skill,
+            self.root,
+            self._cmd_targets,
+            self._cmd_gap_seconds,
+            self._skill_red_targets,
+        )
+        watch_ids = lambda: set(getattr(self.monitor, "_watch", set()) or set())
+        self.guild_cycle_panel = GuildCycleTab(tab_guild, self.root, watch_ids)
+        if INCLUDE_PRIVATE_SCRIPTS:
+            self.stowaway_panel = StowawayTab(tab_stow, self.root, watch_ids)
+            self.stowaway2_panel = Stowaway2Tab(tab_stow2, self.root, watch_ids)
         notebook.bind("<<NotebookTabChanged>>", self._on_notebook_tab)
 
         path_frm = ttk.LabelFrame(tab_multi, text="游戏目录", padding=8)
@@ -417,14 +833,19 @@ class CentralControlApp:
         acc_frm.pack(fill=tk.BOTH, expand=True)
 
         cols = ("label", "phone", "sec")
-        self.acc_tree = ttk.Treeview(acc_frm, columns=cols, show="headings", selectmode="extended")
+        tree_frm = ttk.Frame(acc_frm)
+        tree_frm.pack(fill=tk.BOTH, expand=True)
+        self.acc_tree = ttk.Treeview(tree_frm, columns=cols, show="headings", selectmode="extended")
         self.acc_tree.heading("label", text="备注")
         self.acc_tree.heading("phone", text="手机号")
         self.acc_tree.heading("sec", text="二级码")
         self.acc_tree.column("label", width=160, anchor=tk.W)
         self.acc_tree.column("phone", width=160, anchor=tk.W)
         self.acc_tree.column("sec", width=90, anchor=tk.CENTER)
-        self.acc_tree.pack(fill=tk.BOTH, expand=True)
+        acc_scroll = ttk.Scrollbar(tree_frm, orient=tk.VERTICAL, command=self.acc_tree.yview)
+        self.acc_tree.configure(yscrollcommand=acc_scroll.set)
+        self.acc_tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        acc_scroll.pack(side=tk.RIGHT, fill=tk.Y)
 
         # 加大行高，列表更易读
         style = ttk.Style()
@@ -469,7 +890,7 @@ class CentralControlApp:
         )
         ttk.Checkbutton(
             tile_frm,
-            text="自动分窗（批量启动后阶梯摆窗：第1个左上角，之后每次 +80,+80；第11个起右移1200px；最多一次20个）",
+            text="自动分窗（批量启动后阶梯摆窗：第1个左上角，之后每次 +80,+80；第11个起右移600px；最多一次30个）",
             variable=self.auto_tile_var,
             command=self._persist_auto_tile,
         ).pack(anchor=tk.W)
@@ -495,8 +916,26 @@ class CentralControlApp:
             idx = self._notebook.index(self._notebook.select())
         except tk.TclError:
             return
-        # 0 多开 · 1 监视 · 2 指令 · 3 交易 · 4 分发
+        # 0 多开 · 1 监视 · 2 指令 · 3 交易 · 4 分发 · 5 宠装交易 · 6 宠装查看 · 7 护航 · 8 一键导航 · 9 技能管理 · 之后是私有偷渡
         self.monitor.set_active(idx == 1)
+        tab_text = ""
+        try:
+            tab_text = self._notebook.tab(idx, "text")
+        except tk.TclError:
+            tab_text = ""
+        if idx == 6 or tab_text in ("宠装查看", "洗礼查看"):
+            self._refresh_trade_windows()
+        if tab_text == "一键召唤":
+            self._summon_tab_refresh()
+        self.escort_panel.set_active(idx == 7)
+        self.nav_panel.set_active(idx == 9)
+        self.skill_panel.set_active(idx == 10)
+        if self.guild_cycle_panel is not None:
+            self.guild_cycle_panel.set_active(idx == self._guild_cycle_tab_index)
+        if self.stowaway_panel is not None:
+            self.stowaway_panel.set_active(idx == self._stow_tab_index)
+        if self.stowaway2_panel is not None:
+            self.stowaway2_panel.set_active(idx == self._stow2_tab_index)
 
     def _set_status(self, text: str) -> None:
         self.root.after(0, lambda: self.status_var.set(text))
@@ -1095,6 +1534,10 @@ class CentralControlApp:
             targets.append((row["instance_id"], name or row["instance_id"]))
         return targets
 
+    def _skill_red_targets(self) -> list[tuple[str, str]]:
+        """VIP 只写监视页里的红色窗口，黄窗不写。"""
+        return [(iid, name or iid) for iid, name, _pid in list_red_targets(self.monitor)]
+
     def close_watched(self) -> None:
         """正在运行的监控窗口先一键断线，5 秒后关掉这些游戏窗口。"""
         watch = set(getattr(self.monitor, "_watch", set()) or set())
@@ -1212,6 +1655,7 @@ class CentralControlApp:
         cmd: str,
         params: dict | None = None,
         instant: bool = False,
+        params_for=None,
     ) -> None:
         """下发指令。已启动记执行中，再等脚本最终结果。instant 为当场成功或失败，不再等待。"""
         targets = self._cmd_targets()
@@ -1254,7 +1698,14 @@ class CentralControlApp:
                 before = ipc.read_state(iid) or {}
                 before_unix = int(before.get("ctrl_unix") or 0)
                 before_msg = str(before.get("ctrl_msg") or "").strip()
-                req = ipc.send_command(iid, cmd, **(params or {}))
+                use = params
+                if params_for is not None:
+                    use, err = params_for(iid)
+                    if use is None:
+                        lines_out.append("失败 " + name + "：" + (err or "参数无效"))
+                        self.root.after(0, paint_partial)
+                        continue
+                req = ipc.send_command(iid, cmd, **(use or {}))
                 ok, ack = ipc.wait_ack(iid, req, timeout=8)
                 msg = str((ack or {}).get("msg") or "")
                 if not msg:
@@ -1316,16 +1767,132 @@ class CentralControlApp:
 
         threading.Thread(target=work, name="cmd-" + cmd, daemon=True).start()
 
+    def _make_cmd_list(self, parent: ttk.Frame) -> tk.Listbox:
+        wrap = ttk.Frame(parent)
+        wrap.pack(fill=tk.BOTH, expand=True)
+        box = tk.Listbox(
+            wrap,
+            exportselection=False,
+            activestyle="dotbox",
+            font=("Microsoft YaHei UI", 11),
+        )
+        scroll = ttk.Scrollbar(wrap, orient=tk.VERTICAL, command=box.yview)
+        box.configure(yscrollcommand=scroll.set)
+        box.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        scroll.pack(side=tk.RIGHT, fill=tk.Y)
+        return box
+
+    def _on_cmd_book_tab(self, _event=None) -> None:
+        if not hasattr(self, "cmd_param"):
+            return
+        self._on_cmd_select()
+
+    def _current_cmd_page(self) -> tuple[tk.Listbox, list]:
+        try:
+            current = int(self.cmd_book.index(self.cmd_book.select()))
+        except tk.TclError:
+            current = 0
+        if current == 1:
+            return self.cmd_list_risk, self._cmd_catalog_risk
+        return self.cmd_list_normal, self._cmd_catalog_normal
+
     def _selected_cmd_key(self) -> str:
-        sel = self.cmd_list.curselection()
+        box, catalog = self._current_cmd_page()
+        sel = box.curselection()
         if not sel:
             return ""
         idx = int(sel[0])
-        if idx < 0 or idx >= len(self._cmd_catalog):
+        if idx < 0 or idx >= len(catalog):
             return ""
-        return self._cmd_catalog[idx][0]
+        return catalog[idx][0]
+
+    def _restore_cmd_entry_widgets(self) -> None:
+        self.crystal_elem_frame.pack_forget()
+        self.pet_pipe_store_check.pack_forget()
+        self.escort_compose_check.pack_forget()
+        self.month_card_repair_check.pack_forget()
+        self.named_use_captain_check.pack_forget()
+        self.guild_claim_check.pack_forget()
+        self.bag_expand_hammer_check.pack_forget()
+        self.save_gold_captain_take_check.pack_forget()
+        self.coin_box_allow10_check.pack_forget()
+        self.item_distribute_use_check.pack_forget()
+        self.flora_town_only_check.pack_forget()
+        self.hang_nav_combo.pack_forget()
+        self.hang_nav_transmit_check.pack_forget()
+        self.village_warp_combo.pack_forget()
+        self.hp_pool_combo.pack_forget()
+        if not self.cmd_param_label.winfo_ismapped():
+            self.cmd_param_label.pack(side=tk.LEFT)
+        if not self.cmd_layer_entry.winfo_ismapped():
+            self.cmd_layer_entry.pack(side=tk.LEFT, padx=(6, 0))
+
+    def _save_pet_pipe_store(self) -> None:
+        cfg = load_settings()
+        cfg["central_pet_pipe_store_high"] = bool(self.pet_pipe_store_var.get())
+        try:
+            save_settings(cfg)
+        except OSError:
+            pass
+
+    def _save_escort_compose(self) -> None:
+        cfg = load_settings()
+        cfg["central_escort_compose"] = bool(self.escort_compose_var.get())
+        try:
+            save_settings(cfg)
+        except OSError:
+            pass
+
+    def _save_month_card_repair(self) -> None:
+        cfg = load_settings()
+        cfg["central_month_card_repair"] = bool(self.month_card_repair_var.get())
+        try:
+            save_settings(cfg)
+        except OSError:
+            pass
+
+    def _save_named_use_captain(self) -> None:
+        cfg = load_settings()
+        cfg["central_named_use_captain"] = bool(self.named_use_captain_var.get())
+        try:
+            save_settings(cfg)
+        except OSError:
+            pass
+
+    def _save_save_gold_captain_take(self) -> None:
+        cfg = load_settings()
+        cfg["central_save_gold_captain_take"] = bool(self.save_gold_captain_take_var.get())
+        try:
+            save_settings(cfg)
+        except OSError:
+            pass
+
+    def _save_coin_box_allow10(self) -> None:
+        cfg = load_settings()
+        cfg["central_coin_box_allow10"] = bool(self.coin_box_allow10_var.get())
+        try:
+            save_settings(cfg)
+        except OSError:
+            pass
+
+    def _save_flora_town_only(self) -> None:
+        cfg = load_settings()
+        cfg["central_flora_town_only"] = bool(self.flora_town_only_var.get())
+        try:
+            save_settings(cfg)
+        except OSError:
+            pass
+
+    def _save_item_distribute_use(self) -> None:
+        cfg = load_settings()
+        cfg["central_item_distribute_use"] = bool(self.item_distribute_use_var.get())
+        try:
+            save_settings(cfg)
+        except OSError:
+            pass
 
     def _on_cmd_select(self) -> None:
+        self._restore_cmd_entry_widgets()
         key = self._selected_cmd_key()
         if key == "dojo":
             self.cmd_param_label.configure(text="百人层数")
@@ -1351,6 +1918,156 @@ class CentralControlApp:
             if not self.cmd_param.winfo_ismapped():
                 self.cmd_param.pack(side=tk.BOTTOM, fill=tk.X, pady=(8, 0))
             return
+        if key == "item_distribute":
+            self.cmd_param_label.configure(text="道具名(含)")
+            self.cmd_layer_entry.configure(textvariable=self.item_distribute_keyword_var)
+            if not self.item_distribute_use_check.winfo_ismapped():
+                self.item_distribute_use_check.pack(side=tk.LEFT, padx=(8, 0))
+            if not self.cmd_param.winfo_ismapped():
+                self.cmd_param.pack(side=tk.BOTTOM, fill=tk.X, pady=(8, 0))
+            return
+        if key == "gift_code":
+            self.cmd_param_label.configure(text="礼包码（空=默认）")
+            self.cmd_layer_entry.configure(textvariable=self.gift_code_var)
+            if not self.cmd_param.winfo_ismapped():
+                self.cmd_param.pack(side=tk.BOTTOM, fill=tk.X, pady=(8, 0))
+            return
+        if key == "named_drop":
+            self.cmd_param_label.configure(text="道具名(含)")
+            self.cmd_layer_entry.configure(textvariable=self.named_item_keyword_var)
+            if not self.cmd_param.winfo_ismapped():
+                self.cmd_param.pack(side=tk.BOTTOM, fill=tk.X, pady=(8, 0))
+            return
+        if key == "named_use":
+            self.cmd_param_label.configure(text="道具名(含)")
+            self.cmd_layer_entry.configure(textvariable=self.named_item_keyword_var)
+            if not self.named_use_captain_check.winfo_ismapped():
+                self.named_use_captain_check.pack(side=tk.LEFT, padx=(8, 0))
+            if not self.cmd_param.winfo_ismapped():
+                self.cmd_param.pack(side=tk.BOTTOM, fill=tk.X, pady=(8, 0))
+            return
+        if key == "pet_equip_pipe":
+            self.cmd_param_label.pack_forget()
+            self.cmd_layer_entry.pack_forget()
+            if not self.pet_pipe_store_check.winfo_ismapped():
+                self.pet_pipe_store_check.pack(side=tk.LEFT)
+            if not self.cmd_param.winfo_ismapped():
+                self.cmd_param.pack(side=tk.BOTTOM, fill=tk.X, pady=(8, 0))
+            return
+        if key == "escort_battle":
+            self.cmd_param_label.pack_forget()
+            self.cmd_layer_entry.pack_forget()
+            if not self.escort_compose_check.winfo_ismapped():
+                self.escort_compose_check.pack(side=tk.LEFT)
+            if not self.cmd_param.winfo_ismapped():
+                self.cmd_param.pack(side=tk.BOTTOM, fill=tk.X, pady=(8, 0))
+            return
+        if key == "month_card":
+            self.cmd_param_label.pack_forget()
+            self.cmd_layer_entry.pack_forget()
+            if not self.month_card_repair_check.winfo_ismapped():
+                self.month_card_repair_check.pack(side=tk.LEFT)
+            if not self.cmd_param.winfo_ismapped():
+                self.cmd_param.pack(side=tk.BOTTOM, fill=tk.X, pady=(8, 0))
+            return
+        if key == "hang_nav":
+            self.cmd_param_label.configure(text="点位")
+            self.cmd_layer_entry.pack_forget()
+            if not self.hang_nav_combo.winfo_ismapped():
+                self.hang_nav_combo.pack(side=tk.LEFT, padx=(6, 8))
+            if not self.hang_nav_transmit_check.winfo_ismapped():
+                self.hang_nav_transmit_check.pack(side=tk.LEFT)
+            if not self.cmd_param.winfo_ismapped():
+                self.cmd_param.pack(side=tk.BOTTOM, fill=tk.X, pady=(8, 0))
+            return
+        if key == "village_warp":
+            self.cmd_param_label.configure(text="村庄")
+            self.cmd_layer_entry.pack_forget()
+            if not self.village_warp_combo.winfo_ismapped():
+                self.village_warp_combo.pack(side=tk.LEFT, padx=(6, 0))
+            if not self.cmd_param.winfo_ismapped():
+                self.cmd_param.pack(side=tk.BOTTOM, fill=tk.X, pady=(8, 0))
+            return
+        if key == "switch_captain":
+            self.cmd_param_label.configure(text="第几人")
+            self.cmd_layer_entry.configure(textvariable=self.switch_captain_var)
+            if not self.cmd_param.winfo_ismapped():
+                self.cmd_param.pack(side=tk.BOTTOM, fill=tk.X, pady=(8, 0))
+            return
+        if key == "bag_expand":
+            self.cmd_param_label.configure(text="开到几格")
+            self.cmd_layer_entry.configure(textvariable=self.bag_expand_var)
+            if not self.bag_expand_hammer_check.winfo_ismapped():
+                self.bag_expand_hammer_check.pack(side=tk.LEFT, padx=(8, 0))
+            if not self.cmd_param.winfo_ismapped():
+                self.cmd_param.pack(side=tk.BOTTOM, fill=tk.X, pady=(8, 0))
+            return
+        if key == "guild_join":
+            self.cmd_param_label.configure(text="公会ID")
+            self.cmd_layer_entry.configure(textvariable=self.guild_id_var)
+            if not self.cmd_param.winfo_ismapped():
+                self.cmd_param.pack(side=tk.BOTTOM, fill=tk.X, pady=(8, 0))
+            return
+        if key == "guild_sign":
+            self.cmd_param_label.pack_forget()
+            self.cmd_layer_entry.pack_forget()
+            if not self.guild_claim_check.winfo_ismapped():
+                self.guild_claim_check.pack(side=tk.LEFT)
+            if not self.cmd_param.winfo_ismapped():
+                self.cmd_param.pack(side=tk.BOTTOM, fill=tk.X, pady=(8, 0))
+            return
+        if key == "hp_pool":
+            self.cmd_param_label.configure(text="选项")
+            self.cmd_layer_entry.pack_forget()
+            if not self.hp_pool_combo.winfo_ismapped():
+                self.hp_pool_combo.pack(side=tk.LEFT, padx=(6, 0))
+            if not self.cmd_param.winfo_ismapped():
+                self.cmd_param.pack(side=tk.BOTTOM, fill=tk.X, pady=(8, 0))
+            return
+        if key == "switch_line":
+            self.cmd_param_label.configure(text="线路")
+            self.cmd_layer_entry.configure(textvariable=self.switch_line_var)
+            if not self.cmd_param.winfo_ismapped():
+                self.cmd_param.pack(side=tk.BOTTOM, fill=tk.X, pady=(8, 0))
+            return
+        if key == "save":
+            self.cmd_param_label.pack_forget()
+            self.cmd_layer_entry.pack_forget()
+            if not self.save_gold_captain_take_check.winfo_ismapped():
+                self.save_gold_captain_take_check.pack(side=tk.LEFT)
+            if not self.cmd_param.winfo_ismapped():
+                self.cmd_param.pack(side=tk.BOTTOM, fill=tk.X, pady=(8, 0))
+            return
+        if key == "split_gold":
+            self.cmd_param_label.configure(text="每人魔币")
+            self.cmd_layer_entry.configure(textvariable=self.split_gold_var)
+            if not self.cmd_param.winfo_ismapped():
+                self.cmd_param.pack(side=tk.BOTTOM, fill=tk.X, pady=(8, 0))
+            return
+        if key == "crystal_elem":
+            self.cmd_param_label.configure(text="地水火风")
+            self.cmd_layer_entry.pack_forget()
+            if not self.crystal_elem_frame.winfo_ismapped():
+                self.crystal_elem_frame.pack(side=tk.LEFT, padx=(4, 0))
+            if not self.cmd_param.winfo_ismapped():
+                self.cmd_param.pack(side=tk.BOTTOM, fill=tk.X, pady=(8, 0))
+            return
+        if key == "flora":
+            self.cmd_param_label.pack_forget()
+            self.cmd_layer_entry.pack_forget()
+            if not self.flora_town_only_check.winfo_ismapped():
+                self.flora_town_only_check.pack(side=tk.LEFT)
+            if not self.cmd_param.winfo_ismapped():
+                self.cmd_param.pack(side=tk.BOTTOM, fill=tk.X, pady=(8, 0))
+            return
+        if key == "coin_box":
+            self.cmd_param_label.pack_forget()
+            self.cmd_layer_entry.pack_forget()
+            if not self.coin_box_allow10_check.winfo_ismapped():
+                self.coin_box_allow10_check.pack(side=tk.LEFT)
+            if not self.cmd_param.winfo_ismapped():
+                self.cmd_param.pack(side=tk.BOTTOM, fill=tk.X, pady=(8, 0))
+            return
         if self.cmd_param.winfo_ismapped():
             self.cmd_param.pack_forget()
 
@@ -1360,14 +2077,44 @@ class CentralControlApp:
             self.broadcast_money_farm()
         elif key == "daily":
             self.broadcast_daily()
+        elif key == "battle_pass":
+            self.broadcast_battle_pass()
+        elif key == "level_gift":
+            self.broadcast_level_gift()
+        elif key == "gift_code":
+            self.broadcast_gift_code()
         elif key == "junk_drop":
             self.broadcast_junk_drop()
+        elif key == "pet_equip_compose":
+            self.broadcast_pet_equip_compose()
+        elif key == "ore_bar":
+            self.broadcast_ore_bar()
+        elif key == "area_extract_once":
+            self.broadcast_area_extract_once()
+        elif key == "area_delete_once":
+            self.broadcast_area_delete_once()
         elif key == "dojo":
             self.broadcast_dojo()
         elif key == "hell":
             self.broadcast_dojo_hell()
         elif key == "crystal":
             self.broadcast_crystal_challenge()
+        elif key == "brown":
+            self.broadcast_brown()
+        elif key == "pet_split":
+            self.broadcast_pet_split()
+        elif key == "gold_pet_recycle":
+            self.broadcast_gold_pet_recycle()
+        elif key == "silver_pet_recycle":
+            self.broadcast_silver_pet_recycle()
+        elif key == "hang_nav":
+            self.broadcast_hang_nav()
+        elif key == "village_warp":
+            self.broadcast_village_warp()
+        elif key == "baptism_prep":
+            self.broadcast_baptism_prep()
+        elif key == "sell_stone":
+            self.broadcast_sell_stone()
         elif key == "flora":
             self.broadcast_flora_heal()
         elif key == "auto_point":
@@ -1376,18 +2123,64 @@ class CentralControlApp:
             self.broadcast_brawl_sign()
         elif key == "item_transfer":
             self.broadcast_item_transfer()
+        elif key == "item_distribute":
+            self.broadcast_item_distribute()
         elif key == "gem6_transfer":
             self.broadcast_gem6_transfer()
-        elif key == "open_book":
-            self.broadcast_open_book()
+        elif key == "gem7_transfer":
+            self.broadcast_gem7_transfer()
+        elif key == "karamay":
+            self.broadcast_karamay()
+        elif key == "ninja_job":
+            self.broadcast_ninja_job()
+        elif key == "crystal_elem":
+            self.broadcast_crystal_elem()
+        elif key == "ninja_point":
+            self.broadcast_ninja_point()
+        elif key == "free_reset":
+            self.broadcast_free_reset()
+        elif key == "named_drop":
+            self.broadcast_named_drop()
+        elif key == "named_use":
+            self.broadcast_named_use()
+        elif key == "month_card":
+            self.broadcast_month_card()
+        elif key == "pet_equip_pipe":
+            self.broadcast_pet_equip_pipe()
+        elif key == "escort_battle":
+            self.broadcast_escort_battle()
         elif key == "start_enc":
             self.broadcast_start_encounter()
         elif key == "stop_enc":
             self.broadcast_stop_encounter()
         elif key == "fast_punch":
             self.broadcast_fast_punch()
+        elif key == "switch_captain":
+            self.broadcast_switch_captain()
+        elif key == "hp_pool":
+            self.broadcast_hp_pool()
+        elif key == "login_gate":
+            self.broadcast_login_gate()
+        elif key == "overlap_all":
+            self.broadcast_overlap_all()
+        elif key == "bag_expand":
+            self.broadcast_bag_expand()
+        elif key == "job_upgrade":
+            self.broadcast_job_upgrade()
+        elif key == "guild_join":
+            self.broadcast_guild_join()
+        elif key == "guild_quit":
+            self.broadcast_guild_quit()
+        elif key == "guild_sign":
+            self.broadcast_guild_sign()
+        elif key == "switch_line":
+            self.broadcast_switch_line()
         elif key == "save":
             self.broadcast_save_gold()
+        elif key == "split_gold":
+            self.broadcast_split_gold()
+        elif key == "coin_box":
+            self.broadcast_coin_box()
         elif key == "skip":
             self.broadcast_skip_anim()
         elif key == "close":
@@ -1401,8 +2194,38 @@ class CentralControlApp:
     def broadcast_daily(self) -> None:
         self._broadcast_script("做日常", "daily")
 
+    def broadcast_battle_pass(self) -> None:
+        self._broadcast_script("一键领取战令", "battle_pass")
+
+    def broadcast_level_gift(self) -> None:
+        self._broadcast_script("领取等级礼包", "level_gift")
+
+    def broadcast_gift_code(self) -> None:
+        code = (self.gift_code_var.get() or "").strip()
+        self.gift_code_var.set(code)
+        cfg = load_settings()
+        cfg["central_gift_code"] = code
+        try:
+            save_settings(cfg)
+        except OSError:
+            pass
+        title = "领礼包码" if code else "领默认礼包码"
+        self._broadcast_script(title, "gift_code", {"code": code})
+
     def broadcast_junk_drop(self) -> None:
         self._broadcast_script("一键丢弃道具", "junk_drop")
+
+    def broadcast_pet_equip_compose(self) -> None:
+        self._broadcast_script("一键合成宠装", "pet_equip_compose")
+
+    def broadcast_ore_bar(self) -> None:
+        self._broadcast_script("交换矿条", "ore_bar")
+
+    def broadcast_area_extract_once(self) -> None:
+        self._broadcast_script("一键采集提取", "area_extract_once")
+
+    def broadcast_area_delete_once(self) -> None:
+        self._broadcast_script("一键采集删除", "area_delete_once")
 
     def broadcast_dojo(self) -> None:
         layer = self._parse_layer(self.dojo_layer_var, "百人层数")
@@ -1435,8 +2258,96 @@ class CentralControlApp:
             {"difficulty": difficulty},
         )
 
+    def broadcast_brown(self) -> None:
+        self._broadcast_script("大布朗", "brown")
+
+    def broadcast_pet_split(self) -> None:
+        self._broadcast_script("分宠", "pet_split")
+
+    def _confirm_card_pet_danger(self) -> bool:
+        return bool(
+            messagebox.askokcancel(
+                "金银卡宠",
+                "高危脚本，运行前请将自己的宠物存入自己的个人银行或者手动交易给其它号，避免误分解！！",
+                parent=self.root,
+                icon="warning",
+            )
+        )
+
+    def broadcast_gold_pet_recycle(self) -> None:
+        if not self._confirm_card_pet_danger():
+            return
+        self._broadcast_script("队长回收金卡宠", "gold_pet_recycle", {"all": True, "silver": False})
+
+    def broadcast_silver_pet_recycle(self) -> None:
+        if not self._confirm_card_pet_danger():
+            return
+        self._broadcast_script("队长回收银卡宠", "gold_pet_recycle", {"all": True, "silver": True})
+
+    def broadcast_sell_stone(self) -> None:
+        self._broadcast_script("无月卡卖石头", "sell_stone")
+
+    def _hang_nav_choice(self) -> tuple:
+        label = (self.hang_nav_combo.get() or "").strip()
+        for row in HANG_NAV_POINTS:
+            if _hang_nav_label(row) == label:
+                return row
+        return HANG_NAV_POINTS[0]
+
+    def broadcast_hang_nav(self) -> None:
+        row = self._hang_nav_choice()
+        transmit = bool(self.hang_nav_transmit_var.get())
+        cfg = load_settings()
+        cfg["central_hang_nav_id"] = int(row[0])
+        cfg["central_hang_transmit"] = transmit
+        try:
+            save_settings(cfg)
+        except OSError:
+            pass
+        self._broadcast_script(
+            "挂机与传送",
+            "hang_nav",
+            {
+                "nav_id": int(row[0]),
+                "transmit": transmit,
+                "way_id": int(row[4]),
+                "floor": int(row[5]),
+                "x": int(row[6]),
+                "y": int(row[7]),
+                "name": row[1],
+            },
+        )
+
+    def _village_warp_choice(self) -> tuple:
+        label = (self.village_warp_combo.get() or "").strip()
+        for row in VILLAGE_WARP_POINTS:
+            if _village_warp_label(row) == label:
+                return row
+        return VILLAGE_WARP_POINTS[0]
+
+    def broadcast_village_warp(self) -> None:
+        row = self._village_warp_choice()
+        cfg = load_settings()
+        cfg["central_village_warp_id"] = int(row[0])
+        try:
+            save_settings(cfg)
+        except OSError:
+            pass
+        self._broadcast_script(
+            "村庄传送",
+            "village_warp",
+            {"id": int(row[0]), "island": row[1], "name": row[2]},
+            instant=True,
+        )
+
+    def broadcast_baptism_prep(self) -> None:
+        self._broadcast_script("洗礼预备", "baptism_prep")
+
     def broadcast_flora_heal(self) -> None:
-        self._broadcast_script("治疗回城", "flora_heal")
+        town_only = bool(self.flora_town_only_var.get())
+        self._save_flora_town_only()
+        title = "仅回城" if town_only else "治疗回城"
+        self._broadcast_script(title, "flora_heal", {"town_only": town_only})
 
     def broadcast_auto_point(self) -> None:
         self._broadcast_script("一键加点", "auto_point", instant=True)
@@ -1457,11 +2368,110 @@ class CentralControlApp:
             "道具传递", "item_transfer", {"keyword": keyword}
         )
 
+    def broadcast_item_distribute(self) -> None:
+        keyword = (self.item_distribute_keyword_var.get() or "").strip()
+        if not keyword:
+            messagebox.showwarning("没有道具名", "请先填写道具名（含）。", parent=self.root)
+            return
+        self.item_distribute_keyword_var.set(keyword)
+        use = bool(self.item_distribute_use_var.get())
+        cfg = load_settings()
+        cfg["central_item_distribute_keyword"] = keyword
+        cfg["central_item_distribute_use"] = use
+        try:
+            save_settings(cfg)
+        except OSError:
+            pass
+        self._broadcast_script(
+            "道具分发", "item_distribute", {"keyword": keyword, "use": use}
+        )
+
     def broadcast_gem6_transfer(self) -> None:
         self._broadcast_script("6级宝石传递", "gem6_transfer")
 
-    def broadcast_open_book(self) -> None:
-        self._broadcast_script("开书", "open_book")
+    def broadcast_gem7_transfer(self) -> None:
+        self._broadcast_script("7级宝石传递", "gem7_transfer")
+
+    def broadcast_karamay(self) -> None:
+        self._broadcast_script("去克拉玛依", "karamay")
+
+    def broadcast_ninja_job(self) -> None:
+        self._broadcast_script("转职忍者", "ninja_job")
+
+    def broadcast_ninja_point(self) -> None:
+        self._broadcast_script("一键忍者加点", "ninja_point", instant=True)
+
+    def broadcast_free_reset(self) -> None:
+        self._broadcast_script("免费重置", "free_reset")
+
+    def _named_item_keyword(self) -> str:
+        keyword = (self.named_item_keyword_var.get() or "").strip()
+        self.named_item_keyword_var.set(keyword)
+        cfg = load_settings()
+        cfg["central_named_item_keyword"] = keyword
+        try:
+            save_settings(cfg)
+        except OSError:
+            pass
+        return keyword
+
+    def broadcast_named_drop(self) -> None:
+        keyword = self._named_item_keyword()
+        if not keyword:
+            messagebox.showwarning("没有道具名", "请先填写道具名（含）。", parent=self.root)
+            return
+        self._broadcast_script("丢弃指定道具（慎用）", "named_drop", {"keyword": keyword})
+
+    def broadcast_named_use(self) -> None:
+        keyword = self._named_item_keyword()
+        if not keyword:
+            messagebox.showwarning("没有道具名", "请先填写道具名（含）。", parent=self.root)
+            return
+        self._save_named_use_captain()
+        captain = bool(self.named_use_captain_var.get())
+        self._broadcast_script(
+            "使用指定道具（慎用）", "named_use", {"keyword": keyword, "captain": captain}
+        )
+
+    def broadcast_month_card(self) -> None:
+        self._save_month_card_repair()
+        repair = bool(self.month_card_repair_var.get())
+        self._broadcast_script(
+            "一键设置月卡（慎用）", "month_card", {"repair": repair}
+        )
+
+    def broadcast_pet_equip_pipe(self) -> None:
+        self._save_pet_pipe_store()
+        store = 1 if self.pet_pipe_store_var.get() else 0
+        self._broadcast_script(
+            "宠装传递合成", "pet_equip_pipe", {"store_high": store}
+        )
+
+    def _build_gather_tab(self, tab: ttk.Frame) -> None:
+        ttk.Label(
+            tab,
+            text="发给监视页已开启监控、且已进游戏的窗口。每个窗口必须正好 5 人，先一键重叠，再给这 5 个号开始采集。不是 5 人则该窗口失败。",
+            foreground="#666",
+            wraplength=720,
+        ).pack(anchor=tk.W)
+        self.gather_kind = tk.StringVar(value="0")
+        kind = ttk.LabelFrame(tab, text="采集", padding=8)
+        kind.pack(anchor=tk.W, pady=(10, 0))
+        ttk.Radiobutton(kind, text="伐木", variable=self.gather_kind, value="0").pack(side=tk.LEFT, padx=(0, 16))
+        ttk.Radiobutton(kind, text="狩猎", variable=self.gather_kind, value="1").pack(side=tk.LEFT, padx=(0, 16))
+        ttk.Radiobutton(kind, text="挖矿", variable=self.gather_kind, value="2").pack(side=tk.LEFT)
+        ttk.Button(tab, text="开始采集", command=self.start_area_gather, width=12).pack(anchor=tk.W, pady=(12, 0))
+        ttk.Label(tab, text="日志在指令页。", foreground="#666").pack(anchor=tk.W, pady=(8, 0))
+
+    def start_area_gather(self) -> None:
+        try:
+            page = int(self.gather_kind.get())
+        except (TypeError, ValueError):
+            page = 0
+        if page < 0 or page > 2:
+            page = 0
+        names = ("伐木", "狩猎", "挖矿")
+        self._broadcast_script("一键采集·" + names[page], "area_gather", {"page": page}, instant=True)
 
     def _build_trade_tab(self, tab: ttk.Frame) -> None:
         ttk.Label(
@@ -1680,6 +2690,47 @@ class CentralControlApp:
             self.trade_receiver_var.set(pick or (labels[0] if labels else ""))
         # 刷新已加入列表的显示名（坐标可能变）
         self._trade_rebuild_sender_listbox(keep_colors=True)
+
+        if getattr(self, "pet_trade_add_sender_cb", None) is not None:
+            self.pet_trade_add_sender_cb["values"] = labels
+            self.pet_trade_receiver_cb["values"] = labels
+            if self.pet_trade_add_sender_var.get() not in mapping:
+                self.pet_trade_add_sender_var.set(labels[0] if labels else "")
+            if self.pet_trade_receiver_var.get() not in mapping:
+                used_p = {e["iid"] for e in self._pet_trade_sender_entries}
+                pick_p = ""
+                for lab in labels:
+                    iid = mapping.get(lab, "")
+                    if iid and iid not in used_p:
+                        pick_p = lab
+                        break
+                self.pet_trade_receiver_var.set(pick_p or (labels[0] if labels else ""))
+            self._pet_trade_rebuild_sender_listbox(keep_colors=True)
+
+        if getattr(self, "gold_pet_add_cb", None) is not None:
+            self.gold_pet_add_cb["values"] = labels
+            self.gold_pet_target_cb["values"] = labels
+            if self.gold_pet_add_var.get() not in mapping:
+                self.gold_pet_add_var.set(labels[0] if labels else "")
+            if self.gold_pet_target_var.get() not in mapping:
+                used_g = {e["iid"] for e in self._gold_pet_entries}
+                pick_g = ""
+                for lab in labels:
+                    iid = mapping.get(lab, "")
+                    if iid and iid not in used_g:
+                        pick_g = lab
+                        break
+                self.gold_pet_target_var.set(pick_g or (labels[0] if labels else ""))
+
+        if getattr(self, "pet_view_cb", None) is not None:
+            self.pet_view_cb["values"] = labels
+            if self.pet_view_var.get() not in mapping:
+                self.pet_view_var.set(labels[0] if labels else "")
+
+        if getattr(self, "baptism_view_cb", None) is not None:
+            self.baptism_view_cb["values"] = labels
+            if self.baptism_view_var.get() not in mapping:
+                self.baptism_view_var.set(labels[0] if labels else "")
 
         # 分发页共用同一窗口列表
         if getattr(self, "dist_add_recv_cb", None) is not None:
@@ -2100,19 +3151,30 @@ class CentralControlApp:
         lines: list[str],
         paint,
         gen: int,
+        *,
+        pet_equip: bool = False,
+        lock_pos: bool | None = None,
+        gen_attr: str = "_trade_gen",
     ) -> str:
-        """跑完一个交易对象。返回 empty|full|fail|cancel。"""
+        """跑完一个交易对象。返回 empty|full|fail|cancel。
+        pet_equip：只交易身上的宠装（堆叠 1），每轮成交后接收方合成一次。"""
 
         def start_wait(iid, name, cmd, timeout=120.0, **params):
             return self._start_and_wait(
-                iid, name, cmd, lines, paint, gen, timeout=timeout, **params
+                iid, name, cmd, lines, paint, gen,
+                timeout=timeout, gen_attr=gen_attr, **params
             )
+
+        def gen_alive() -> bool:
+            return gen == getattr(self, gen_attr, 0)
+
+        use_lock = bool(self.trade_lock_pos_var.get()) if lock_pos is None else bool(lock_pos)
 
         # 首步：参与双方二级安全锁（游戏内需验证且账号库空码才失败）
         lines.append("二级验证：" + name_a + " + " + name_b)
         self.root.after(0, paint)
         for iid, name in ((a_iid, name_a), (b_iid, name_b)):
-            if gen != self._trade_gen:
+            if not gen_alive():
                 return "cancel"
             code, err = self._resolve_trade_secondary_code(iid)
             if code is None:
@@ -2129,9 +3191,9 @@ class CentralControlApp:
             if not ok:
                 return "fail" if _msg != "已取消" else "cancel"
 
-        if bool(self.trade_lock_pos_var.get()):
+        if use_lock:
             gathered = self._trade_gather_lock(
-                a_iid, name_a, b_iid, name_b, lines, paint, gen
+                a_iid, name_a, b_iid, name_b, lines, paint, gen, gen_attr=gen_attr
             )
             if gathered:
                 return gathered
@@ -2168,7 +3230,7 @@ class CentralControlApp:
             self.root.after(0, paint)
             if waiting:
                 done = self._wait_ctrl_pair(
-                    waiting, lines, paint, gen, "_trade_gen", timeout=130
+                    waiting, lines, paint, gen, gen_attr, timeout=130
                 )
                 if not done:
                     return "cancel"
@@ -2198,14 +3260,14 @@ class CentralControlApp:
         last_sig = None
         # 上轮双方成交。超银取/存会把格数补回原样，不能据此判卡死。
         last_round_ok = False
-        while round_n < 40:
-            if gen != self._trade_gen:
+        while True:
+            if not gen_alive():
                 return "cancel"
             round_n += 1
             lines.append("—— " + name_a + " 第" + str(round_n) + "轮 ——")
             self.root.after(0, paint)
 
-            if from_bank:
+            if from_bank and not pet_equip:
                 ok, _msg = start_wait(
                     a_iid,
                     name_a,
@@ -2231,7 +3293,10 @@ class CentralControlApp:
                     else:
                         return "fail" if _msg != "已取消" else "cancel"
 
-            req = ipc.send_command(a_iid, "trade_probe", keyword=keyword)
+            if pet_equip:
+                req = ipc.send_command(a_iid, "pet_trade_probe")
+            else:
+                req = ipc.send_command(a_iid, "trade_probe", keyword=keyword)
             ok, ack = ipc.wait_ack(a_iid, req, timeout=8)
             msg = str((ack or {}).get("msg") or "")
             if not ok or not msg.startswith("已探测"):
@@ -2263,12 +3328,32 @@ class CentralControlApp:
             self.root.after(0, paint)
 
             if n_a <= 0:
-                lines.append("完成：" + name_a + " 已无目标道具")
+                lines.append(
+                    "完成：" + name_a + (" 已无宠装" if pet_equip else " 已无目标道具")
+                )
                 self.root.after(0, paint)
                 return "empty"
 
+            if empty_b <= 0 and pet_equip:
+                lines.append(name_b + " 背包已满，先合成腾空位")
+                self.root.after(0, paint)
+                ok, _msg = start_wait(
+                    b_iid, name_b, "pet_trade_compose", timeout=300
+                )
+                if not ok:
+                    return "fail" if _msg != "已取消" else "cancel"
+                req = ipc.send_command(b_iid, "trade_probe_empty")
+                ok, ack = ipc.wait_ack(b_iid, req, timeout=8)
+                msg = str((ack or {}).get("msg") or "")
+                try:
+                    empty_b = int(msg.split("empty=", 1)[-1].strip().split()[0])
+                except (ValueError, IndexError):
+                    empty_b = 0
+                lines.append("合成后空格 " + name_b + "：empty=" + str(empty_b))
+                self.root.after(0, paint)
+
             if empty_b <= 0:
-                if to_bank:
+                if to_bank and not pet_equip:
                     ok, _msg = start_wait(
                         b_iid,
                         name_b,
@@ -2353,13 +3438,21 @@ class CentralControlApp:
 
             before_a = ipc.read_state(a_iid) or {}
             before_unix_a = int(before_a.get("ctrl_unix") or 0)
-            req = ipc.send_command(
-                a_iid,
-                "trade_send",
-                partner_uid=uid_b,
-                keyword=keyword,
-                max_slots=n,
-            )
+            if pet_equip:
+                req = ipc.send_command(
+                    a_iid,
+                    "pet_trade_send",
+                    partner_uid=uid_b,
+                    max_slots=n,
+                )
+            else:
+                req = ipc.send_command(
+                    a_iid,
+                    "trade_send",
+                    partner_uid=uid_b,
+                    keyword=keyword,
+                    max_slots=n,
+                )
             ok, ack = ipc.wait_ack(a_iid, req, timeout=8)
             msg = str((ack or {}).get("msg") or "")
             if not ok or not msg.startswith("已启动"):
@@ -2391,7 +3484,7 @@ class CentralControlApp:
                 },
             ]
             done = self._wait_ctrl_pair(
-                waiting, lines, paint, gen, "_trade_gen", timeout=100
+                waiting, lines, paint, gen, gen_attr, timeout=100
             )
             if not done:
                 return "cancel"
@@ -2413,6 +3506,15 @@ class CentralControlApp:
                 self.root.after(0, paint)
             time.sleep(0.3)
 
+            if pet_equip:
+                lines.append(name_b + " 合成刚收到的宠装")
+                self.root.after(0, paint)
+                ok, _msg = start_wait(
+                    b_iid, name_b, "pet_trade_compose", timeout=300
+                )
+                if not ok:
+                    return "fail" if _msg != "已取消" else "cancel"
+
             if to_bank:
                 ok, _msg = start_wait(
                     b_iid,
@@ -2433,10 +3535,6 @@ class CentralControlApp:
                 name_a + " 第" + str(round_n) + "轮完成 交易" + str(n) + "格"
             )
             self.root.after(0, paint)
-
-        lines.append("停止：达到最大轮数")
-        self.root.after(0, paint)
-        return "fail"
 
     def stop_single_trade(self) -> None:
         """中止中控交易编排，并向相关窗口下发 trade_stop。"""
@@ -2682,6 +3780,1172 @@ class CentralControlApp:
     # 与「交易」相反：右边选一个分发者，左边排队多个被分发对象。
     # 参数：背包堆叠（背包每格堆叠量）+ 单次交易数量（每个接收方目标交几格）。
     # 例：堆叠20、数量10、对方空格5 → 交 2 轮，每轮 5×20；未勾选存超银则第2轮空格不足，软失败并继续下一人。
+
+    def _build_pet_trade_tab(self, tab: ttk.Frame) -> None:
+        ttk.Label(
+            tab,
+            text=(
+                "宠装交易：多个账号把身上未绑定的宠装交易给一个账号。"
+                "不走超银，一格一件。每成交一轮，接收方把能凑齐的宠装合成掉（3 件同部位同级 → 1 件）。"
+                "给出方没有宠装，或接收方满包且合成腾不出空位，就结束。"
+                "未勾选锁定坐标时回城点2→1000(65,73)；勾选后以被交易对象坐标为准。"
+                "蓝=排队，黄=正在交易，白=已跑完。"
+            ),
+            foreground="#666",
+            wraplength=900,
+        ).pack(anchor=tk.W, pady=(4, 8))
+
+        frm = ttk.LabelFrame(tab, text="宠装交易", padding=10)
+        frm.pack(fill=tk.BOTH, expand=False, pady=(0, 8))
+        mid = ttk.Frame(frm)
+        mid.pack(fill=tk.BOTH, expand=True)
+
+        left = ttk.Frame(mid)
+        left.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        ttk.Label(left, text="交易对象（可多个，排队顺序）").pack(anchor=tk.W)
+        list_wrap = ttk.Frame(left)
+        list_wrap.pack(fill=tk.BOTH, expand=True, pady=(4, 0))
+        self.pet_trade_sender_list = tk.Listbox(
+            list_wrap,
+            height=8,
+            exportselection=False,
+            activestyle="dotbox",
+            font=("Microsoft YaHei UI", 10),
+            selectmode=tk.EXTENDED,
+        )
+        sb = ttk.Scrollbar(
+            list_wrap, orient=tk.VERTICAL, command=self.pet_trade_sender_list.yview
+        )
+        self.pet_trade_sender_list.configure(yscrollcommand=sb.set)
+        self.pet_trade_sender_list.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        sb.pack(side=tk.RIGHT, fill=tk.Y)
+
+        add_row = ttk.Frame(left)
+        add_row.pack(fill=tk.X, pady=(6, 0))
+        self.pet_trade_add_sender_cb = ttk.Combobox(
+            add_row,
+            textvariable=self.pet_trade_add_sender_var,
+            width=40,
+            state="readonly",
+        )
+        self.pet_trade_add_sender_cb.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        ttk.Button(add_row, text="加入", command=self._pet_trade_add_sender, width=6).pack(
+            side=tk.LEFT, padx=(6, 0)
+        )
+        ttk.Button(
+            add_row, text="一键加入", command=self._pet_trade_add_all_watched, width=8
+        ).pack(side=tk.LEFT, padx=(4, 0))
+        ttk.Button(
+            add_row, text="移除", command=self._pet_trade_remove_senders, width=6
+        ).pack(side=tk.LEFT, padx=(4, 0))
+
+        right = ttk.Frame(mid, padding=(16, 0, 0, 0))
+        right.pack(side=tk.LEFT, fill=tk.Y)
+        ttk.Label(right, text="被交易对象（单个）").pack(anchor=tk.W)
+        self.pet_trade_receiver_cb = ttk.Combobox(
+            right,
+            textvariable=self.pet_trade_receiver_var,
+            width=36,
+            state="readonly",
+        )
+        self.pet_trade_receiver_cb.pack(anchor=tk.W, pady=(4, 0))
+        ttk.Checkbutton(
+            right,
+            text="锁定坐标",
+            variable=self.pet_trade_lock_pos_var,
+            command=self._save_pet_trade_settings,
+        ).pack(anchor=tk.W, pady=(8, 0))
+        ttk.Label(
+            right,
+            text="勾选后以被交易对象坐标为准：交易对象走过去。这个选项会记住。",
+            foreground="#888",
+            wraplength=260,
+            justify=tk.LEFT,
+        ).pack(anchor=tk.W, pady=(2, 0))
+
+        btn_row = ttk.Frame(frm)
+        btn_row.pack(fill=tk.X, pady=(10, 0))
+        ttk.Button(
+            btn_row, text="刷新窗口列表", command=self._refresh_trade_windows, width=12
+        ).pack(side=tk.LEFT)
+        ttk.Button(
+            btn_row, text="开始单次交易", command=self.start_single_pet_trade, width=12
+        ).pack(side=tk.LEFT, padx=(8, 0))
+        ttk.Button(
+            btn_row, text="全部交易", command=self.start_all_pet_trades, width=10
+        ).pack(side=tk.LEFT, padx=(8, 0))
+        ttk.Button(
+            btn_row, text="一键停止", command=self.stop_pet_trade, width=10
+        ).pack(side=tk.LEFT, padx=(8, 0))
+
+        ttk.Label(tab, text="日志").pack(anchor=tk.W, pady=(8, 0))
+        self.pet_trade_result = tk.Text(tab, wrap=tk.WORD, state=tk.DISABLED, height=14)
+        self.pet_trade_result.pack(fill=tk.BOTH, expand=True, pady=(4, 0))
+        self._set_pet_trade_result(
+            "尚未开始。刷新后把窗口加入交易对象，选好被交易对象，再单次或全部交易。"
+        )
+        self._refresh_trade_windows()
+
+    def _build_gold_pet_tab(self, tab: ttk.Frame) -> None:
+        self._gold_pet_entries: list[dict] = []
+        self._gold_pet_gen = 0
+        self._gold_pet_running = False
+        self.gold_pet_add_var = tk.StringVar(value="")
+        self.gold_pet_target_var = tk.StringVar(value="")
+        self.card_pet_kind = tk.StringVar(value="")
+        choose = ttk.LabelFrame(tab, text="先选择", padding=8)
+        choose.pack(fill=tk.X, pady=(0, 8))
+        ttk.Label(
+            choose,
+            text="点进来后先选金卡或银卡。两边都是交易并分解 1 级宠，逻辑相同。",
+            foreground="#666",
+        ).pack(anchor=tk.W)
+        pick = ttk.Frame(choose)
+        pick.pack(anchor=tk.W, pady=(6, 0))
+        ttk.Radiobutton(
+            pick,
+            text="金卡",
+            value="gold",
+            variable=self.card_pet_kind,
+            command=self._card_pet_show_body,
+        ).pack(side=tk.LEFT)
+        ttk.Radiobutton(
+            pick,
+            text="银卡",
+            value="silver",
+            variable=self.card_pet_kind,
+            command=self._card_pet_show_body,
+        ).pack(side=tk.LEFT, padx=(16, 0))
+        self._card_pet_body = ttk.Frame(tab)
+        self.gold_pet_desc = ttk.Label(
+            self._card_pet_body,
+            text="",
+            foreground="#666",
+            wraplength=900,
+            justify=tk.LEFT,
+        )
+        self.gold_pet_desc.pack(anchor=tk.W, pady=(0, 8))
+        body = ttk.Frame(self._card_pet_body)
+        body.pack(fill=tk.BOTH, expand=True)
+        left = ttk.LabelFrame(body, text="给出账号", padding=8)
+        left.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        self.gold_pet_list = tk.Listbox(left, height=8, exportselection=False)
+        self.gold_pet_list.pack(fill=tk.BOTH, expand=True)
+        add_row = ttk.Frame(left)
+        add_row.pack(fill=tk.X, pady=(6, 0))
+        self.gold_pet_add_cb = ttk.Combobox(
+            add_row, textvariable=self.gold_pet_add_var, state="readonly"
+        )
+        self.gold_pet_add_cb.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        ttk.Button(add_row, text="加入", command=self._gold_pet_add, width=6).pack(
+            side=tk.LEFT, padx=(6, 0)
+        )
+        ttk.Button(add_row, text="一键加入", command=self._gold_pet_add_all, width=8).pack(
+            side=tk.LEFT, padx=(6, 0)
+        )
+        ttk.Button(add_row, text="移除", command=self._gold_pet_remove, width=6).pack(
+            side=tk.LEFT, padx=(6, 0)
+        )
+        right = ttk.LabelFrame(body, text="目标账号", padding=8)
+        right.pack(side=tk.LEFT, fill=tk.Y, padx=(8, 0))
+        self.gold_pet_target_cb = ttk.Combobox(
+            right, textvariable=self.gold_pet_target_var, width=36, state="readonly"
+        )
+        self.gold_pet_target_cb.pack(anchor=tk.W)
+        btn_row = ttk.Frame(self._card_pet_body)
+        btn_row.pack(fill=tk.X, pady=(10, 0))
+        ttk.Button(btn_row, text="刷新窗口列表", command=self._refresh_trade_windows, width=12).pack(
+            side=tk.LEFT
+        )
+        ttk.Button(btn_row, text="开始汇总", command=self.start_gold_pet, width=10).pack(
+            side=tk.LEFT, padx=(8, 0)
+        )
+        ttk.Button(btn_row, text="一键停止", command=self.stop_gold_pet, width=10).pack(
+            side=tk.LEFT, padx=(8, 0)
+        )
+        ttk.Label(self._card_pet_body, text="日志").pack(anchor=tk.W, pady=(8, 0))
+        self.gold_pet_result = tk.Text(self._card_pet_body, wrap=tk.WORD, state=tk.DISABLED, height=12)
+        self.gold_pet_result.pack(fill=tk.BOTH, expand=True, pady=(4, 0))
+        self._set_gold_pet_result("尚未开始。")
+        self._refresh_trade_windows()
+
+    def _card_pet_show_body(self) -> None:
+        kind = self.card_pet_kind.get()
+        if kind not in ("gold", "silver"):
+            return
+        if self._gold_pet_running and kind != getattr(self, "_card_pet_running_kind", kind):
+            self.card_pet_kind.set(getattr(self, "_card_pet_running_kind", "gold"))
+            messagebox.showinfo("金银卡宠", "汇总进行中，不能换档。", parent=self.root)
+            return
+        name = "银卡" if kind == "silver" else "金卡"
+        self.gold_pet_desc.configure(
+            text=(
+                "多个账号把 1 级" + name + "宠汇总给一个账号。"
+                "每个窗口先把队员的 1 级" + name + "宠一只只交给队长，队长宠物栏满了就先传给目标。"
+                "目标宠物栏满了会先弹出回收确认并回收 1 级" + name + "宠，再继续交易。"
+                "开始后会做二级验证，并走到交易点 1000(65,73)。"
+                "锁定、穿了灵装的不交。队长自己回收用指令页「队长回收" + name + "宠」。"
+            )
+        )
+        if not self._card_pet_body.winfo_ismapped():
+            self._card_pet_body.pack(fill=tk.BOTH, expand=True)
+
+    def _set_gold_pet_result(self, text: str) -> None:
+        w = getattr(self, "gold_pet_result", None)
+        if w is None:
+            return
+        w.configure(state=tk.NORMAL)
+        w.delete("1.0", tk.END)
+        w.insert(tk.END, text or "")
+        w.configure(state=tk.DISABLED)
+        self._scroll_log_to_end(w)
+
+    def _gold_pet_add(self) -> None:
+        lab = (self.gold_pet_add_var.get() or "").strip()
+        iid = self._trade_label_to_iid.get(lab, "")
+        if not iid:
+            messagebox.showwarning("金卡宠", "请先刷新并选择窗口。", parent=self.root)
+            return
+        target = self._trade_label_to_iid.get((self.gold_pet_target_var.get() or "").strip(), "")
+        if target and iid == target:
+            messagebox.showwarning("金卡宠", "目标账号不能同时是给出账号。", parent=self.root)
+            return
+        if any(e["iid"] == iid for e in self._gold_pet_entries):
+            return
+        st = ipc.read_state(iid) or {}
+        self._gold_pet_entries.append({"iid": iid, "label": lab, "name": str(st.get("name") or iid)})
+        self.gold_pet_list.insert(tk.END, lab)
+
+    def _gold_pet_add_all(self) -> None:
+        self._refresh_trade_windows()
+        watch = set(getattr(self.monitor, "_watch", set()) or set())
+        target = self._trade_label_to_iid.get((self.gold_pet_target_var.get() or "").strip(), "")
+        have = {e["iid"] for e in self._gold_pet_entries}
+        for lab, iid in list(self._trade_label_to_iid.items()):
+            if not iid or iid not in watch or iid in have or iid == target:
+                continue
+            st = ipc.read_state(iid) or {}
+            self._gold_pet_entries.append({"iid": iid, "label": lab, "name": str(st.get("name") or iid)})
+            self.gold_pet_list.insert(tk.END, lab)
+            have.add(iid)
+
+    def _gold_pet_remove(self) -> None:
+        for i in reversed(list(self.gold_pet_list.curselection())):
+            if 0 <= i < len(self._gold_pet_entries):
+                self._gold_pet_entries.pop(i)
+            self.gold_pet_list.delete(i)
+
+    def _gold_pet_parse(self, msg: str) -> dict:
+        out = {"member": 0, "cap": 0, "free": 0}
+        for part in str(msg or "").split():
+            if "=" not in part:
+                continue
+            key, val = part.split("=", 1)
+            if key in out:
+                try:
+                    out[key] = int(val)
+                except ValueError:
+                    pass
+        return out
+
+    def start_gold_pet(self) -> None:
+        if self.card_pet_kind.get() not in ("gold", "silver"):
+            messagebox.showwarning("金银卡宠", "请先选择金卡或银卡。", parent=self.root)
+            return
+        if self._gold_pet_running:
+            messagebox.showinfo("金银卡宠", "已经在汇总。", parent=self.root)
+            return
+        if not self._gold_pet_entries:
+            messagebox.showwarning("金卡宠", "请先加入给出账号。", parent=self.root)
+            return
+        lab = (self.gold_pet_target_var.get() or "").strip()
+        target = self._trade_label_to_iid.get(lab, "")
+        if not target:
+            messagebox.showwarning("金卡宠", "请先选择目标账号。", parent=self.root)
+            return
+        if any(e["iid"] == target for e in self._gold_pet_entries):
+            messagebox.showwarning("金银卡宠", "目标账号不要放在给出列表里。", parent=self.root)
+            return
+        if not self._confirm_card_pet_danger():
+            return
+        self._card_pet_running_kind = self.card_pet_kind.get()
+        st = ipc.read_state(target) or {}
+        name = str(st.get("name") or target)
+        senders = [dict(e) for e in self._gold_pet_entries]
+        self._gold_pet_gen += 1
+        gen = self._gold_pet_gen
+        self._gold_pet_running = True
+        threading.Thread(
+            target=self._gold_pet_work,
+            args=(gen, target, name, senders),
+            daemon=True,
+        ).start()
+
+    def stop_gold_pet(self) -> None:
+        self._gold_pet_gen += 1
+        self._gold_pet_running = False
+        iids = [e["iid"] for e in getattr(self, "_gold_pet_entries", [])]
+        target = self._trade_label_to_iid.get((self.gold_pet_target_var.get() or "").strip(), "")
+        if target:
+            iids.append(target)
+        seen = []
+        for iid in iids:
+            if iid and iid not in seen:
+                seen.append(iid)
+
+        def work() -> None:
+            lines = ["已请求停止"]
+            self.root.after(0, lambda: self._set_gold_pet_result("\n".join(lines)))
+            for iid in seen:
+                ipc.send_command(iid, "trade_stop")
+            lines.append("已发送停止")
+            self.root.after(0, lambda: self._set_gold_pet_result("\n".join(lines)))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _gold_pet_work(self, gen: int, target: str, target_name: str, senders: list[dict]) -> None:
+        silver = self.card_pet_kind.get() == "silver"
+        card = "银卡" if silver else "金卡"
+        lines: list[str] = []
+
+        def paint() -> None:
+            if gen != self._gold_pet_gen:
+                return
+            self._set_gold_pet_result("\n".join(lines))
+
+        def alive() -> bool:
+            return gen == self._gold_pet_gen
+
+        def start_wait(iid, name, cmd, timeout=120.0, **params):
+            return self._start_and_wait(
+                iid, name, cmd, lines, paint, gen,
+                timeout=timeout, gen_attr="_gold_pet_gen", **params,
+            )
+
+        try:
+            people = [(e["iid"], e.get("name") or e["iid"]) for e in senders]
+            people.append((target, target_name))
+            lines.append("二级验证")
+            self.root.after(0, paint)
+            for iid, name in people:
+                if not alive():
+                    return
+                code, err = self._resolve_trade_secondary_code(iid)
+                if code is None:
+                    lines.append("失败 " + name + " 二级码：" + err)
+                    self.root.after(0, paint)
+                    return
+                ok, _msg = start_wait(iid, name, "trade_security_verify", timeout=40, code=code or "")
+                if not ok:
+                    return
+            lines.append("集合到交易点")
+            self.root.after(0, paint)
+            for iid, name in people:
+                if not alive():
+                    return
+                if self._trade_at_fixed_spot(iid):
+                    lines.append(name + " 已在交易点")
+                    self.root.after(0, paint)
+                    continue
+                ok, _msg = start_wait(iid, name, "trade_goto_spot", timeout=130)
+                if not ok:
+                    return
+            rounds = 0
+            same = 0
+            last_sig = None
+            while alive() and rounds < 300:
+                rounds += 1
+                acted = False
+                sig_parts = []
+                for entry in senders:
+                    if not alive():
+                        return
+                    iid = entry["iid"]
+                    name = entry.get("name") or iid
+                    ok, msg = start_wait(iid, name, "gold_pet_probe", timeout=20, silver=silver)
+                    if not ok:
+                        return
+                    info = self._gold_pet_parse(msg)
+                    sig_parts.append((info["member"], info["cap"], info["free"]))
+                    lines.append(
+                        name + " 队员" + str(info["member"])
+                        + " 队长" + str(info["cap"]) + " 空位" + str(info["free"])
+                    )
+                    self.root.after(0, paint)
+                    if info["member"] > 0 and info["free"] > 0:
+                        ok, msg = start_wait(iid, name, "gold_pet_to_captain", timeout=40, silver=silver)
+                        if not ok:
+                            return
+                        lines.append(name + " " + msg)
+                        self.root.after(0, paint)
+                        if "已交给队长" in msg:
+                            acted = True
+                            break
+                        if "队长已满" not in msg and "没有可交" not in msg:
+                            acted = True
+                            break
+                    if info["cap"] <= 0:
+                        if info["member"] > 0 and info["free"] <= 0:
+                            lines.append("失败：" + name + " 队长宠物栏已满，没有可传的1级" + card + "宠")
+                            self.root.after(0, paint)
+                            return
+                        continue
+                    ok, msg = start_wait(target, target_name, "gold_pet_probe", timeout=20, silver=silver)
+                    if not ok:
+                        return
+                    dest = self._gold_pet_parse(msg)
+                    if dest["free"] <= 0:
+                        lines.append(target_name + " 宠物栏已满，回收1级" + card + "宠")
+                        self.root.after(0, paint)
+                        ok, msg = start_wait(
+                            target, target_name, "gold_pet_recycle", timeout=40, all=False, silver=silver
+                        )
+                        if not ok or "已回收" not in msg:
+                            lines.append("失败：目标满了，且没有可回收的1级" + card + "宠。" + (msg or ""))
+                            self.root.after(0, paint)
+                            return
+                        lines.append(target_name + " " + msg)
+                        self.root.after(0, paint)
+                        acted = True
+                        break
+                    uid_a = self._trade_uid_from_state(ipc.read_state(iid))
+                    uid_b = self._trade_uid_from_state(ipc.read_state(target))
+                    if not uid_a or not uid_b:
+                        lines.append("失败：读不到角色")
+                        self.root.after(0, paint)
+                        return
+                    lines.append(name + " → " + target_name + " 交易1只")
+                    self.root.after(0, paint)
+                    before_b = int((ipc.read_state(target) or {}).get("ctrl_unix") or 0)
+                    req = ipc.send_command(target, "gold_pet_recv", expect_uid=uid_a, silver=silver)
+                    ok, ack = ipc.wait_ack(target, req, timeout=8)
+                    msg = str((ack or {}).get("msg") or "")
+                    if not ok or not msg.startswith("已启动"):
+                        lines.append("失败 " + target_name + " 接收：" + (msg or "无应答"))
+                        self.root.after(0, paint)
+                        return
+                    lines.append("执行中 " + target_name + "：" + msg)
+                    idx_b = len(lines) - 1
+                    self.root.after(0, paint)
+                    time.sleep(0.4)
+                    before_a = int((ipc.read_state(iid) or {}).get("ctrl_unix") or 0)
+                    req = ipc.send_command(iid, "gold_pet_send", partner_uid=uid_b, silver=silver)
+                    ok, ack = ipc.wait_ack(iid, req, timeout=8)
+                    msg = str((ack or {}).get("msg") or "")
+                    if not ok or not msg.startswith("已启动"):
+                        lines.append("失败 " + name + " 发起：" + (msg or "无应答"))
+                        self.root.after(0, paint)
+                        return
+                    lines.append("执行中 " + name + "：" + msg)
+                    idx_a = len(lines) - 1
+                    self.root.after(0, paint)
+                    done = self._wait_ctrl_pair(
+                        [
+                            {
+                                "iid": target,
+                                "name": target_name,
+                                "before": before_b,
+                                "idx": idx_b,
+                                "miss": 0,
+                                "ok": False,
+                                "msg": "",
+                            },
+                            {
+                                "iid": iid,
+                                "name": name,
+                                "before": before_a,
+                                "idx": idx_a,
+                                "miss": 0,
+                                "ok": False,
+                                "msg": "",
+                            },
+                        ],
+                        lines,
+                        paint,
+                        gen,
+                        "_gold_pet_gen",
+                        timeout=100,
+                    )
+                    if not done:
+                        return
+                    if not all(bool(x.get("ok")) for x in done):
+                        lines.append("失败：这一只没有交易成功")
+                        self.root.after(0, paint)
+                        return
+                    acted = True
+                    break
+                sig = tuple(sig_parts)
+                if sig == last_sig and not acted:
+                    same += 1
+                else:
+                    same = 0
+                last_sig = sig
+                if not acted:
+                    lines.append("完成：给出账号没有待传的1级" + card + "宠")
+                    self.root.after(0, paint)
+                    return
+                if same >= 3:
+                    lines.append("停止：连续没有变化")
+                    self.root.after(0, paint)
+                    return
+            if alive():
+                lines.append("停止：轮次过多")
+                self.root.after(0, paint)
+        finally:
+            if gen == self._gold_pet_gen:
+                self._gold_pet_running = False
+
+    def _set_pet_trade_result(self, text: str) -> None:
+        w = getattr(self, "pet_trade_result", None)
+        if w is None:
+            return
+        w.configure(state=tk.NORMAL)
+        w.delete("1.0", tk.END)
+        w.insert(tk.END, text or "")
+        w.configure(state=tk.DISABLED)
+        self._scroll_log_to_end(w)
+
+    def _build_pet_view_tab(self, tab: ttk.Frame) -> None:
+        self.pet_view_var = tk.StringVar(value="")
+        ttk.Label(
+            tab,
+            text=(
+                "选一个窗口，查看它队长背包里的宠装。"
+                "每件显示图标和名字，词条写成当前值/上限，顶满的后面标满。"
+                "物理和法术评价都加上装备本身的分数，用较高的那个排序。"
+                "不看身上装备、仓库和超银。"
+            ),
+            foreground="#666",
+            wraplength=900,
+        ).pack(anchor=tk.W, pady=(4, 8))
+        row = ttk.Frame(tab)
+        row.pack(fill=tk.X)
+        ttk.Label(row, text="窗口").pack(side=tk.LEFT)
+        self.pet_view_cb = ttk.Combobox(
+            row,
+            textvariable=self.pet_view_var,
+            width=48,
+            state="readonly",
+        )
+        self.pet_view_cb.pack(side=tk.LEFT, padx=(8, 0), fill=tk.X, expand=True)
+        ttk.Button(row, text="刷新", command=self._refresh_trade_windows, width=8).pack(
+            side=tk.LEFT, padx=(8, 0)
+        )
+        ttk.Button(row, text="查看", command=self._pet_view_run, width=8).pack(
+            side=tk.LEFT, padx=(8, 0)
+        )
+        self.pet_view_result = tk.Text(
+            tab,
+            wrap=tk.WORD,
+            state=tk.DISABLED,
+            font=("Microsoft YaHei UI", 10),
+        )
+        self.pet_view_result.pack(fill=tk.BOTH, expand=True, pady=(8, 0))
+        self._set_pet_view_result("选好窗口后点查看。")
+        self._refresh_trade_windows()
+
+    def _set_pet_view_result(self, text: str) -> None:
+        w = getattr(self, "pet_view_result", None)
+        if w is None:
+            return
+        paint_pet_equip_view(w, text or "")
+        self._scroll_log_to_end(w)
+
+    def _pet_view_run(self) -> None:
+        lab = self.pet_view_var.get().strip()
+        iid = self._trade_label_to_iid.get(lab, "")
+        if not iid:
+            messagebox.showwarning("宠装查看", "请先刷新并选择一个窗口。", parent=self.root)
+            return
+        self._set_pet_view_result("正在读取 " + lab + " …")
+
+        def work() -> None:
+            req = ipc.send_command(iid, "pet_equip_view")
+            ok, ack = ipc.wait_ack(iid, req, timeout=12)
+            msg = str((ack or {}).get("msg") or "").strip()
+            if not msg:
+                msg = "无应答" if not ok else "没有内容"
+
+            def paint() -> None:
+                self._set_pet_view_result(msg)
+
+            self.root.after(0, paint)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _build_baptism_view_tab(self, tab: ttk.Frame) -> None:
+        self.baptism_view_var = tk.StringVar(value="")
+        self._baptism_view_raw = ""
+        self._baptism_busy = False
+        ttk.Label(
+            tab,
+            text=(
+                "选一个窗口，查看它队长背包里的洗礼项链。"
+                "只看生命、攻击、闪避、必杀、命中。勾上的词条相加，大于等于填写的数就保留，多条是或者。"
+                "先点预筛选看哪些会卖，再点一键卖出。卖出的格子由这里算好后发给游戏。"
+                "一键鉴定会把背包里未鉴定的道具都鉴定完，不只项链。"
+                "不看身上装备、仓库和超银。"
+            ),
+            foreground="#666",
+            wraplength=900,
+        ).pack(anchor=tk.W, pady=(4, 8))
+        row = ttk.Frame(tab)
+        row.pack(fill=tk.X)
+        ttk.Label(row, text="窗口").pack(side=tk.LEFT)
+        self.baptism_view_cb = ttk.Combobox(
+            row,
+            textvariable=self.baptism_view_var,
+            width=42,
+            state="readonly",
+        )
+        self.baptism_view_cb.pack(side=tk.LEFT, padx=(8, 0), fill=tk.X, expand=True)
+        ttk.Button(row, text="刷新", command=self._refresh_trade_windows, width=8).pack(
+            side=tk.LEFT, padx=(8, 0)
+        )
+        ttk.Button(row, text="查看", command=self._baptism_view_run, width=8).pack(
+            side=tk.LEFT, padx=(8, 0)
+        )
+        ttk.Button(row, text="一键鉴定", command=self._baptism_appraise_run, width=10).pack(
+            side=tk.LEFT, padx=(8, 0)
+        )
+        ttk.Button(row, text="预筛选", command=self._baptism_preview, width=8).pack(
+            side=tk.LEFT, padx=(8, 0)
+        )
+        ttk.Button(row, text="一键卖出不达标", command=self._baptism_sell_run, width=14).pack(
+            side=tk.LEFT, padx=(8, 0)
+        )
+        result_wrap = ttk.Frame(tab)
+        result_wrap.pack(fill=tk.BOTH, expand=True, pady=(8, 0))
+        self.baptism_view_result = tk.Text(
+            result_wrap,
+            wrap=tk.WORD,
+            state=tk.DISABLED,
+            height=16,
+            font=("Microsoft YaHei UI", 10),
+        )
+        result_scroll = ttk.Scrollbar(
+            result_wrap, orient=tk.VERTICAL, command=self.baptism_view_result.yview
+        )
+        self.baptism_view_result.configure(yscrollcommand=result_scroll.set)
+        self.baptism_view_result.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        result_scroll.pack(side=tk.RIGHT, fill=tk.Y)
+        self.baptism_rules_editor = KeepRuleEditor(tab, load_saved_rules(load_settings()))
+        save_row = ttk.Frame(tab)
+        save_row.pack(fill=tk.X, pady=(4, 0))
+        ttk.Button(save_row, text="保存条件", command=self._save_baptism_rules, width=12).pack(
+            side=tk.RIGHT
+        )
+        self._set_baptism_view_result("选好窗口后点查看，再点预筛选。")
+        self._refresh_trade_windows()
+
+    def _baptism_rules(self) -> list:
+        editor = getattr(self, "baptism_rules_editor", None)
+        return editor.dump() if editor is not None else []
+
+    def _save_baptism_rules(self, paint: bool = True) -> bool:
+        editor = getattr(self, "baptism_rules_editor", None)
+        if editor is None:
+            return False
+        cfg = load_settings()
+        cfg["central_baptism_keep"] = editor.dump()
+        try:
+            save_settings(cfg)
+        except OSError as ex:
+            messagebox.showerror("洗礼查看", "保存条件失败：" + str(ex), parent=self.root)
+            return False
+        if paint:
+            self._paint_baptism_view()
+        return True
+
+    def _baptism_preview(self) -> None:
+        if not (self._baptism_view_raw or "").startswith("已查看"):
+            messagebox.showinfo("洗礼查看", "请先点查看，读到队长背包后再预筛选。", parent=self.root)
+            return
+        self._save_baptism_rules(paint=True)
+
+    def _set_baptism_view_result(self, text: str) -> None:
+        w = getattr(self, "baptism_view_result", None)
+        if w is None:
+            return
+        w.configure(state=tk.NORMAL)
+        w.delete("1.0", tk.END)
+        w.insert(tk.END, text or "")
+        w.configure(state=tk.DISABLED)
+        w.see("1.0")
+
+    def _paint_baptism_view(self) -> None:
+        self._set_baptism_view_result(
+            format_baptism_view(self._baptism_view_raw, self._baptism_rules())
+        )
+
+    def _baptism_window(self):
+        lab = self.baptism_view_var.get().strip()
+        iid = self._trade_label_to_iid.get(lab, "")
+        return lab, iid
+
+    def _baptism_view_run(self) -> None:
+        lab, iid = self._baptism_window()
+        if not iid:
+            messagebox.showwarning("洗礼查看", "请先刷新并选择一个窗口。", parent=self.root)
+            return
+        if self._baptism_busy:
+            return
+        self._save_baptism_rules(paint=False)
+        self._baptism_busy = True
+        self._set_baptism_view_result("正在读取 " + lab + " …")
+
+        def work() -> None:
+            req = ipc.send_command(iid, "baptism_view")
+            ok, ack = ipc.wait_ack(iid, req, timeout=12)
+            msg = str((ack or {}).get("msg") or "").strip()
+            if not msg:
+                msg = "无应答" if not ok else "没有内容"
+
+            def paint() -> None:
+                self._baptism_busy = False
+                self._baptism_view_raw = msg
+                self._paint_baptism_view()
+
+            self.root.after(0, paint)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _baptism_sell_run(self) -> None:
+        lab, iid = self._baptism_window()
+        if not iid:
+            messagebox.showwarning("洗礼查看", "请先刷新并选择一个窗口。", parent=self.root)
+            return
+        rules = self._baptism_rules()
+        if not active_rules(rules):
+            messagebox.showwarning("洗礼查看", "请先勾选词条并填写大于等于的数。", parent=self.root)
+            return
+        if not (self._baptism_view_raw or "").startswith("已查看"):
+            messagebox.showinfo("洗礼查看", "请先点查看。", parent=self.root)
+            return
+        grids = failing_grids(self._baptism_view_raw, rules)
+        if not grids:
+            messagebox.showinfo("洗礼查看", "预筛选后没有要卖的项链。", parent=self.root)
+            return
+        self._save_baptism_rules(paint=False)
+        indexes = ",".join(str(n) for n in grids)
+        shown = ",".join(str(bag_slot(n)) for n in grids)
+        self._baptism_run_job(iid, "baptism_sell", {"indexes": indexes}, "正在卖出格子 " + shown)
+
+    def _baptism_appraise_run(self) -> None:
+        lab, iid = self._baptism_window()
+        if not iid:
+            messagebox.showwarning("洗礼查看", "请先刷新并选择一个窗口。", parent=self.root)
+            return
+        self._baptism_run_job(iid, "baptism_appraise", {}, "正在鉴定 " + lab + " …")
+
+    def _baptism_run_job(self, iid: str, cmd: str, args: dict, waiting: str) -> None:
+        if self._baptism_busy:
+            return
+        self._baptism_busy = True
+        self._set_baptism_view_result(waiting)
+        before = ipc.read_state(iid) or {}
+        before_unix = int(before.get("ctrl_unix") or 0)
+        before_msg = str(before.get("ctrl_msg") or "")
+
+        def work() -> None:
+            msg = ""
+            try:
+                req = ipc.send_command(iid, cmd, **(args or {}))
+                ok, ack = ipc.wait_ack(iid, req, timeout=12)
+                msg = str((ack or {}).get("msg") or "").strip()
+                if msg.startswith("已启动"):
+                    deadline = time.time() + 180
+                    while time.time() < deadline:
+                        time.sleep(0.6)
+                        st = ipc.read_state(iid) or {}
+                        unix = int(st.get("ctrl_unix") or 0)
+                        cmsg = str(st.get("ctrl_msg") or "").strip()
+                        newer = unix > before_unix or (unix == before_unix and cmsg != before_msg)
+                        if newer and cmsg and not cmsg.startswith("进行中"):
+                            msg = cmsg
+                            break
+                    else:
+                        msg = "鉴定或卖出还没结束"
+                elif not msg:
+                    msg = "无应答" if not ok else "没有内容"
+            except Exception as ex:
+                msg = "发送失败：" + str(ex)
+
+            def paint() -> None:
+                self._baptism_busy = False
+                self._set_baptism_view_result(show_bag_slots(msg))
+                if cmd == "baptism_sell" or msg.startswith("已鉴定"):
+                    self._baptism_view_run()
+
+            self.root.after(0, paint)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _save_pet_trade_settings(self) -> None:
+        cfg = load_settings()
+        cfg["central_pet_trade_lock_pos"] = bool(self.pet_trade_lock_pos_var.get())
+        try:
+            save_settings(cfg)
+        except OSError:
+            pass
+
+    def _pet_trade_paint_row(self, index: int, status: str) -> None:
+        lb = getattr(self, "pet_trade_sender_list", None)
+        if lb is None or index < 0 or index >= lb.size():
+            return
+        colors = {
+            "wait": "#5DADE2",
+            "run": "#F4D03F",
+            "done": "#FFFFFF",
+            "idle": "#FFFFFF",
+            "fail": "#F5B7B1",
+        }
+        bg = colors.get(status, "#FFFFFF")
+        fg = "#1A1A1A" if status != "wait" else "#0B3040"
+
+        def apply() -> None:
+            try:
+                lb.itemconfigure(index, bg=bg, fg=fg)
+            except tk.TclError:
+                pass
+
+        self.root.after(0, apply)
+
+    def _pet_trade_reset_colors(self, mode: str = "wait") -> None:
+        for i in range(len(self._pet_trade_sender_entries)):
+            self._pet_trade_paint_row(i, mode)
+
+    def _pet_trade_rebuild_sender_listbox(self, keep_colors: bool = False) -> None:
+        lb = getattr(self, "pet_trade_sender_list", None)
+        if lb is None:
+            return
+        old_colors = []
+        if keep_colors:
+            for i in range(lb.size()):
+                try:
+                    old_colors.append(lb.itemcget(i, "bg"))
+                except tk.TclError:
+                    old_colors.append("#FFFFFF")
+        lb.delete(0, tk.END)
+        for e in self._pet_trade_sender_entries:
+            iid = e["iid"]
+            st = ipc.read_state(iid) or {}
+            name = str(st.get("name") or e.get("name") or iid)
+            e["name"] = name
+            floor = st.get("floor") or 0
+            x = st.get("x") or 0
+            y = st.get("y") or 0
+            label = f"{name}  [{iid}]  {floor}({x},{y})"
+            e["label"] = label
+            lb.insert(tk.END, label)
+        for i, bg in enumerate(old_colors):
+            if i < lb.size():
+                try:
+                    lb.itemconfigure(i, bg=bg or "#FFFFFF")
+                except tk.TclError:
+                    pass
+
+    def _pet_trade_add_sender(self) -> None:
+        lab = (self.pet_trade_add_sender_var.get() or "").strip()
+        iid = self._trade_label_to_iid.get(lab, "")
+        if not iid:
+            messagebox.showwarning("宠装交易", "请先刷新并选择要加入的窗口。", parent=self.root)
+            return
+        recv_lab = (self.pet_trade_receiver_var.get() or "").strip()
+        recv_iid = self._trade_label_to_iid.get(recv_lab, "")
+        if recv_iid and iid == recv_iid:
+            messagebox.showwarning(
+                "宠装交易", "不能把被交易对象加入交易对象列表。", parent=self.root
+            )
+            return
+        if any(e["iid"] == iid for e in self._pet_trade_sender_entries):
+            messagebox.showinfo("宠装交易", "该窗口已在交易对象列表中。", parent=self.root)
+            return
+        st = ipc.read_state(iid) or {}
+        name = str(st.get("name") or iid)
+        self._pet_trade_sender_entries.append({"iid": iid, "label": lab, "name": name})
+        self.pet_trade_sender_list.insert(tk.END, lab)
+        self._pet_trade_paint_row(self.pet_trade_sender_list.size() - 1, "idle")
+
+    def _pet_trade_add_all_watched(self) -> None:
+        self._refresh_trade_windows()
+        watch = set(getattr(self.monitor, "_watch", set()) or set())
+        recv_lab = (self.pet_trade_receiver_var.get() or "").strip()
+        recv_iid = self._trade_label_to_iid.get(recv_lab, "")
+        have = {e["iid"] for e in self._pet_trade_sender_entries}
+        added = 0
+        for lab, iid in list(self._trade_label_to_iid.items()):
+            if not iid or iid not in watch:
+                continue
+            if recv_iid and iid == recv_iid:
+                continue
+            if iid in have:
+                continue
+            st = ipc.read_state(iid) or {}
+            name = str(st.get("name") or iid)
+            self._pet_trade_sender_entries.append({"iid": iid, "label": lab, "name": name})
+            self.pet_trade_sender_list.insert(tk.END, lab)
+            self._pet_trade_paint_row(self.pet_trade_sender_list.size() - 1, "idle")
+            have.add(iid)
+            added += 1
+        if added <= 0:
+            messagebox.showinfo(
+                "宠装交易",
+                "没有可加入的监控窗口（已排除被交易对象和列表中已有的）。",
+                parent=self.root,
+            )
+
+    def _pet_trade_remove_senders(self) -> None:
+        sel = list(self.pet_trade_sender_list.curselection())
+        if not sel:
+            messagebox.showinfo("宠装交易", "请先在列表中选中要移除的交易对象。", parent=self.root)
+            return
+        for i in reversed(sel):
+            if 0 <= i < len(self._pet_trade_sender_entries):
+                self._pet_trade_sender_entries.pop(i)
+            self.pet_trade_sender_list.delete(i)
+
+    def _pet_trade_resolve_receiver(self) -> tuple[str, str] | None:
+        lab_b = (self.pet_trade_receiver_var.get() or "").strip()
+        b_iid = self._trade_label_to_iid.get(lab_b, "")
+        if not b_iid:
+            messagebox.showwarning("宠装交易", "请先选择被交易对象。", parent=self.root)
+            return None
+        st_b = ipc.read_state(b_iid) or {}
+        name_b = str(st_b.get("name") or b_iid)
+        return b_iid, name_b
+
+    def stop_pet_trade(self) -> None:
+        self._pet_trade_gen = getattr(self, "_pet_trade_gen", 0) + 1
+        iids = [x for x in (getattr(self, "_pet_trade_active_iids", None) or []) if x]
+        if not iids:
+            for e in self._pet_trade_sender_entries:
+                iids.append(e["iid"])
+            recv_lab = (self.pet_trade_receiver_var.get() or "").strip()
+            recv_iid = self._trade_label_to_iid.get(recv_lab, "")
+            if recv_iid:
+                iids.append(recv_iid)
+        seen = set()
+        uniq = []
+        for iid in iids:
+            if iid in seen:
+                continue
+            seen.add(iid)
+            uniq.append(iid)
+
+        def work() -> None:
+            lines: list[str] = ["已请求停止宠装交易…"]
+            self.root.after(0, lambda: self._set_pet_trade_result("\n".join(lines)))
+            if not uniq:
+                lines.append("无目标窗口")
+                self.root.after(0, lambda: self._set_pet_trade_result("\n".join(lines)))
+                return
+            for iid in uniq:
+                st = ipc.read_state(iid) or {}
+                name = str(st.get("name") or iid)
+                if not ipc.bridge_alive(iid):
+                    lines.append("跳过 " + name + "：窗口离线")
+                    self.root.after(
+                        0, lambda L=list(lines): self._set_pet_trade_result("\n".join(L))
+                    )
+                    continue
+                req = ipc.send_command(iid, "trade_stop")
+                ok, ack = ipc.wait_ack(iid, req, timeout=8)
+                msg = str((ack or {}).get("msg") or "")
+                lines.append(("成功 " if ok else "失败 ") + name + "：" + (msg or "无应答"))
+                self.root.after(
+                    0, lambda L=list(lines): self._set_pet_trade_result("\n".join(L))
+                )
+            lines.append("中控编排已中止")
+            self.root.after(0, lambda: self._set_pet_trade_result("\n".join(lines)))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def start_single_pet_trade(self) -> None:
+        if not self._pet_trade_sender_entries:
+            messagebox.showwarning("宠装交易", "请先把窗口加入交易对象列表。", parent=self.root)
+            return
+        recv = self._pet_trade_resolve_receiver()
+        if recv is None:
+            return
+        b_iid, name_b = recv
+        sel = list(self.pet_trade_sender_list.curselection())
+        idx = int(sel[0]) if sel else 0
+        if idx < 0 or idx >= len(self._pet_trade_sender_entries):
+            messagebox.showwarning("宠装交易", "交易对象无效。", parent=self.root)
+            return
+        entry = self._pet_trade_sender_entries[idx]
+        a_iid = entry["iid"]
+        if a_iid == b_iid:
+            messagebox.showwarning(
+                "宠装交易", "交易对象与被交易对象不能是同一窗口。", parent=self.root
+            )
+            return
+        self._save_pet_trade_settings()
+        st_a0 = ipc.read_state(a_iid) or {}
+        st_b0 = ipc.read_state(b_iid) or {}
+        uid_a = self._trade_uid_from_state(st_a0)
+        uid_b = self._trade_uid_from_state(st_b0)
+        name_a = str(st_a0.get("name") or entry.get("name") or a_iid)
+        if not uid_a or not uid_b:
+            messagebox.showerror(
+                "宠装交易",
+                "读不到双方 uid。\nA=" + name_a + " B=" + name_b,
+                parent=self.root,
+            )
+            return
+        lock_pos = bool(self.pet_trade_lock_pos_var.get())
+        self._pet_trade_gen = getattr(self, "_pet_trade_gen", 0) + 1
+        gen = self._pet_trade_gen
+        self._pet_trade_active_iids = [a_iid, b_iid]
+        self._pet_trade_reset_colors("idle")
+        self._pet_trade_paint_row(idx, "run")
+        self._set_pet_trade_result("单次宠装交易：" + name_a + " → " + name_b + "…")
+
+        def work() -> None:
+            lines: list[str] = []
+
+            def paint() -> None:
+                if gen != getattr(self, "_pet_trade_gen", 0):
+                    return
+                self._set_pet_trade_result("\n".join(lines) if lines else "…")
+
+            result = self._run_one_sender_trade(
+                a_iid,
+                name_a,
+                b_iid,
+                name_b,
+                uid_a,
+                uid_b,
+                "",
+                1,
+                False,
+                False,
+                lines,
+                paint,
+                gen,
+                pet_equip=True,
+                lock_pos=lock_pos,
+                gen_attr="_pet_trade_gen",
+            )
+            if gen != getattr(self, "_pet_trade_gen", 0):
+                return
+            if result == "empty":
+                self._pet_trade_paint_row(idx, "done")
+                lines.append("单次结束：给出方已无宠装")
+            elif result == "full":
+                self._pet_trade_paint_row(idx, "done")
+                lines.append("单次结束：接收方背包已满，合成没有腾出空位")
+            elif result == "cancel":
+                lines.append("单次已取消")
+            else:
+                self._pet_trade_paint_row(idx, "fail")
+                lines.append("单次失败")
+            self.root.after(0, paint)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def start_all_pet_trades(self) -> None:
+        if not self._pet_trade_sender_entries:
+            messagebox.showwarning("宠装交易", "请先把窗口加入交易对象列表。", parent=self.root)
+            return
+        recv = self._pet_trade_resolve_receiver()
+        if recv is None:
+            return
+        b_iid, name_b = recv
+        for e in self._pet_trade_sender_entries:
+            if e["iid"] == b_iid:
+                messagebox.showwarning(
+                    "宠装交易",
+                    "被交易对象不能出现在交易对象列表中：" + (e.get("name") or e["iid"]),
+                    parent=self.root,
+                )
+                return
+        self._save_pet_trade_settings()
+        st_b0 = ipc.read_state(b_iid) or {}
+        uid_b = self._trade_uid_from_state(st_b0)
+        if not uid_b:
+            messagebox.showerror("宠装交易", "读不到被交易对象 uid。", parent=self.root)
+            return
+        lock_pos = bool(self.pet_trade_lock_pos_var.get())
+        senders = list(self._pet_trade_sender_entries)
+        self._pet_trade_gen = getattr(self, "_pet_trade_gen", 0) + 1
+        gen = self._pet_trade_gen
+        self._pet_trade_active_iids = [e["iid"] for e in senders] + [b_iid]
+        self._pet_trade_reset_colors("wait")
+        self._set_pet_trade_result(
+            "全部宠装交易：" + str(len(senders)) + " 个给出方 → " + name_b + "…"
+        )
+
+        def work() -> None:
+            lines: list[str] = []
+
+            def paint() -> None:
+                if gen != getattr(self, "_pet_trade_gen", 0):
+                    return
+                self._set_pet_trade_result("\n".join(lines) if lines else "…")
+
+            for i, entry in enumerate(senders):
+                if gen != getattr(self, "_pet_trade_gen", 0):
+                    return
+                a_iid = entry["iid"]
+                st_a = ipc.read_state(a_iid) or {}
+                name_a = str(st_a.get("name") or entry.get("name") or a_iid)
+                uid_a = self._trade_uid_from_state(st_a)
+                lines.append(
+                    "======== 交易对象 " + str(i + 1) + "/" + str(len(senders))
+                    + " " + name_a + " ========"
+                )
+                self.root.after(0, paint)
+                if not uid_a:
+                    lines.append("失败：" + name_a + " 无 uid，跳过")
+                    self._pet_trade_paint_row(i, "fail")
+                    self.root.after(0, paint)
+                    continue
+                self._pet_trade_paint_row(i, "run")
+                result = self._run_one_sender_trade(
+                    a_iid,
+                    name_a,
+                    b_iid,
+                    name_b,
+                    uid_a,
+                    uid_b,
+                    "",
+                    1,
+                    False,
+                    False,
+                    lines,
+                    paint,
+                    gen,
+                    pet_equip=True,
+                    lock_pos=lock_pos,
+                    gen_attr="_pet_trade_gen",
+                )
+                if gen != getattr(self, "_pet_trade_gen", 0):
+                    return
+                if result == "empty":
+                    self._pet_trade_paint_row(i, "done")
+                    lines.append(name_a + " 已无宠装，下一个…")
+                    self.root.after(0, paint)
+                    continue
+                if result == "full":
+                    self._pet_trade_paint_row(i, "done")
+                    lines.append("全部结束：接收方背包已满，合成没有腾出空位")
+                    self.root.after(0, paint)
+                    return
+                if result == "cancel":
+                    lines.append("全部已取消")
+                    self.root.after(0, paint)
+                    return
+                self._pet_trade_paint_row(i, "fail")
+                lines.append(name_a + " 失败，停止全部交易")
+                self.root.after(0, paint)
+                return
+
+            lines.append("全部完成：所有交易对象已无宠装")
+            self.root.after(0, paint)
+
+        threading.Thread(target=work, daemon=True).start()
 
     def _build_dist_tab(self, tab: ttk.Frame) -> None:
         ttk.Label(
@@ -3118,7 +5382,7 @@ class CentralControlApp:
         )
         self.root.after(0, paint)
 
-        while remaining > 0 and round_n < 40:
+        while remaining > 0:
             if gen != self._dist_gen:
                 return "cancel"
             round_n += 1
@@ -3382,13 +5646,9 @@ class CentralControlApp:
             )
             self.root.after(0, paint)
 
-        if remaining <= 0:
-            lines.append("完成：" + name_b + " 已交满 " + str(delivered) + "格")
-            self.root.after(0, paint)
-            return "done"
-        lines.append("停止：达到最大轮数 已交" + str(delivered))
+        lines.append("完成：" + name_b + " 已交满 " + str(delivered) + "格")
         self.root.after(0, paint)
-        return "partial"
+        return "done"
 
     def stop_dist(self) -> None:
         self._dist_gen = getattr(self, "_dist_gen", 0) + 1
@@ -3632,6 +5892,13 @@ class CentralControlApp:
 
         threading.Thread(target=work, daemon=True).start()
 
+    def broadcast_escort_battle(self) -> None:
+        self._save_escort_compose()
+        compose = 1 if self.escort_compose_var.get() else 0
+        self._broadcast_script(
+            "一键护航战斗", "escort_battle", {"compose": compose}, instant=True
+        )
+
     def broadcast_start_encounter(self) -> None:
         self._broadcast_script("开始遇敌", "start_encounter", instant=True)
 
@@ -3641,8 +5908,427 @@ class CentralControlApp:
     def broadcast_fast_punch(self) -> None:
         self._broadcast_script("一键打卡", "fast_punch", instant=True)
 
+    def broadcast_login_gate(self) -> None:
+        self._broadcast_script("回登入点", "login_gate", instant=True)
+
+    def broadcast_overlap_all(self) -> None:
+        self._broadcast_script("一键重叠", "overlap_main", instant=True)
+
+    def _build_summon_tab(self, parent) -> None:
+        ttk.Label(
+            parent,
+            text="在这一页选已进游戏的窗口。获取信息读第一个选中的地图号和坐标，执行发给这一页选中的窗口。",
+            foreground="#666",
+            wraplength=860,
+        ).pack(anchor=tk.W, pady=(4, 8))
+        head = ttk.Frame(parent)
+        head.pack(fill=tk.X)
+        ttk.Label(head, text="窗口").pack(side=tk.LEFT)
+        ttk.Button(head, text="刷新", command=self._summon_tab_refresh, width=8).pack(side=tk.RIGHT)
+        self.summon_people = tk.Listbox(
+            parent,
+            selectmode=tk.EXTENDED,
+            exportselection=False,
+            height=8,
+        )
+        self.summon_people.pack(fill=tk.X, pady=(4, 8))
+        self._summon_people_iids = []
+        self.summon_map_var = tk.StringVar()
+        self.summon_x_var = tk.StringVar()
+        self.summon_y_var = tk.StringVar()
+        self.summon_lock_1000_var = tk.BooleanVar(value=False)
+        self.summon_map_var.trace_add("write", self._summon_keep_locked_map)
+        row = ttk.Frame(parent)
+        row.pack(fill=tk.X, pady=(0, 8))
+        for label, var in (
+            ("地图号", self.summon_map_var),
+            ("X", self.summon_x_var),
+            ("Y", self.summon_y_var),
+        ):
+            ttk.Label(row, text=label).pack(side=tk.LEFT)
+            ttk.Entry(row, textvariable=var, width=8).pack(side=tk.LEFT, padx=(4, 12))
+        ttk.Checkbutton(
+            row,
+            text="锁定1000",
+            variable=self.summon_lock_1000_var,
+            command=self._summon_lock_1000,
+        ).pack(side=tk.LEFT)
+        btn_row = ttk.Frame(parent)
+        btn_row.pack(fill=tk.X, pady=(0, 8))
+        ttk.Button(btn_row, text="获取信息", command=self.summon_tab_fetch, width=12).pack(
+            side=tk.LEFT, padx=(0, 8)
+        )
+        ttk.Button(btn_row, text="执行一键召唤", command=self.summon_tab_run, width=16).pack(side=tk.LEFT)
+        self.summon_tab_result = tk.Text(parent, wrap=tk.WORD, state=tk.DISABLED, height=12)
+        self.summon_tab_result.pack(fill=tk.BOTH, expand=True)
+        self._summon_tab_refresh()
+
+    def _summon_tab_write(self, text: str) -> None:
+        box = self.summon_tab_result
+        box.configure(state=tk.NORMAL)
+        box.delete("1.0", tk.END)
+        box.insert("1.0", text)
+        box.configure(state=tk.DISABLED)
+
+    def _summon_tab_refresh(self) -> None:
+        box = getattr(self, "summon_people", None)
+        if box is None:
+            return
+        kept = set()
+        iids = getattr(self, "_summon_people_iids", [])
+        for index in box.curselection():
+            if 0 <= index < len(iids):
+                kept.add(iids[index])
+        rows = []
+        try:
+            snaps = ipc.list_instance_snapshots()
+        except Exception:
+            snaps = []
+        for snap in snaps:
+            iid = str(snap.get("instance_id") or "")
+            if not iid or not snap.get("alive"):
+                continue
+            st = snap.get("state") or {}
+            if not isinstance(st, dict) or st.get("phase") != "in_game":
+                continue
+            name = str(st.get("name") or "").strip() or iid
+            floor = st.get("floor") or 0
+            x = st.get("x") or 0
+            y = st.get("y") or 0
+            rows.append((iid, name + "  " + str(floor) + "(" + str(x) + "," + str(y) + ")"))
+        box.delete(0, tk.END)
+        self._summon_people_iids = []
+        for iid, label in rows:
+            box.insert(tk.END, label)
+            self._summon_people_iids.append(iid)
+            if iid in kept:
+                box.selection_set(tk.END)
+        self._summon_keep_locked_map()
+
+    def _summon_lock_1000(self) -> None:
+        if self.summon_lock_1000_var.get():
+            self.summon_map_var.set("1000")
+
+    def _summon_keep_locked_map(self, *_args) -> None:
+        if not getattr(self, "summon_lock_1000_var", None) or not self.summon_lock_1000_var.get():
+            return
+        if self.summon_map_var.get() != "1000":
+            self.summon_map_var.set("1000")
+
+    def _summon_tab_targets(self):
+        box = getattr(self, "summon_people", None)
+        iids = getattr(self, "_summon_people_iids", [])
+        if box is None:
+            return None
+        picked = []
+        for index in box.curselection():
+            if 0 <= index < len(iids):
+                picked.append(iids[index])
+        if not picked:
+            messagebox.showwarning("没有选中窗口", "请在这一页选中窗口。", parent=self.root)
+            return None
+        snaps = {}
+        try:
+            for row in ipc.list_instance_snapshots():
+                snaps[str(row.get("instance_id") or "")] = row
+        except Exception:
+            snaps = {}
+        targets = []
+        missing = []
+        for iid in picked:
+            row = snaps.get(iid) or {}
+            st = row.get("state") or {}
+            if not isinstance(st, dict):
+                st = {}
+            name = str(st.get("name") or "").strip() or iid
+            if not row.get("alive") or st.get("phase") != "in_game":
+                missing.append(name)
+                continue
+            targets.append((iid, name))
+        if not targets:
+            messagebox.showwarning("没有选中窗口", "选中的窗口还没进游戏。", parent=self.root)
+            return None
+        return targets, missing
+
+    def summon_tab_fetch(self) -> None:
+        picked = self._summon_tab_targets()
+        if not picked:
+            return
+        targets, missing = picked
+        iid, name = targets[0]
+        self._summon_tab_write("正在读取 " + name + "…")
+
+        def work() -> None:
+            req = ipc.send_command(iid, "summon_place")
+            ok, ack = ipc.wait_ack(iid, req, timeout=8)
+            msg = str((ack or {}).get("msg") or "")
+            parts = msg.split()
+            if not (ok and len(parts) == 4 and parts[0] == "已读"):
+                text = "读取失败 " + name + "：" + (msg or "没有应答")
+                self.root.after(0, lambda text=text: self._summon_tab_write(text))
+                return
+            self.root.after(0, lambda: self._summon_tab_apply(name, parts, missing, targets))
+
+        threading.Thread(target=work, name="summon-place", daemon=True).start()
+
+    def _summon_tab_apply(self, name, parts, missing, targets) -> None:
+        locked = bool(self.summon_lock_1000_var.get())
+        self.summon_map_var.set("1000" if locked else parts[1])
+        self.summon_x_var.set(parts[2])
+        self.summon_y_var.set(parts[3])
+        shown_map = "1000" if locked else parts[1]
+        lines = [name + " 地图号 " + shown_map + " 坐标 " + parts[2] + "," + parts[3]]
+        if locked:
+            lines.append("地图号已锁定为 1000。")
+        if len(targets) > 1:
+            lines.append("选中了多个窗口，这次只读了第一个。")
+        if missing:
+            lines.append("跳过：" + "、".join(missing))
+        self._summon_tab_write("\n".join(lines))
+
+    def summon_tab_run(self) -> None:
+        picked = self._summon_tab_targets()
+        if not picked:
+            return
+        targets, missing = picked
+        try:
+            map_id = int(str(self.summon_map_var.get() or "").strip())
+            x = int(str(self.summon_x_var.get() or "").strip())
+            y = int(str(self.summon_y_var.get() or "").strip())
+        except ValueError:
+            messagebox.showwarning("坐标不对", "地图号、X、Y 都要填整数。", parent=self.root)
+            return
+        if map_id <= 0:
+            messagebox.showwarning("坐标不对", "地图号要大于 0。先点获取信息。", parent=self.root)
+            return
+        self._cmd_gen = getattr(self, "_cmd_gen", 0) + 1
+        gen = self._cmd_gen
+        self._summon_tab_write("正在一键召唤…")
+
+        def work() -> None:
+            lines = []
+            if missing:
+                lines.append("跳过：" + "、".join(missing))
+            for iid, name in targets:
+                if gen != self._cmd_gen:
+                    return
+                req = ipc.send_command(
+                    iid, "summon_at", map=map_id, x=x, y=y
+                )
+                ok, ack = ipc.wait_ack(iid, req, timeout=8)
+                msg = str((ack or {}).get("msg") or "")
+                if not (ok and msg.startswith("已")):
+                    lines.append("失败 " + name + "：" + (msg or "没有应答"))
+                else:
+                    lines.append("已召唤 " + name + " 地图号 " + str(map_id) + " " + str(x) + "," + str(y))
+                self.root.after(0, lambda text="\n".join(lines): self._summon_tab_write(text))
+
+        threading.Thread(target=work, name="summon-at", daemon=True).start()
+
+    def _save_bag_expand_hammer(self) -> None:
+        cfg = load_settings()
+        cfg["central_bag_expand_hammer"] = bool(self.bag_expand_hammer_var.get())
+        try:
+            save_settings(cfg)
+        except OSError:
+            pass
+
+    def broadcast_bag_expand(self) -> None:
+        self._save_bag_expand_hammer()
+        hammer = bool(self.bag_expand_hammer_var.get())
+        raw = str(self.bag_expand_var.get() or "").strip()
+        try:
+            size = int(raw)
+        except ValueError:
+            size = 0
+        if not hammer and (size < 1 or size > 60):
+            messagebox.showwarning("格数无效", "背包要开到 1 到 60 格。已经达到的角色不会再开。", parent=self.root)
+            return
+        cfg = load_settings()
+        cfg["central_bag_expand"] = str(size)
+        cfg["central_bag_expand_hammer"] = hammer
+        try:
+            save_settings(cfg)
+        except OSError:
+            pass
+        title = "一键开背包锤子" if hammer else "一键开背包"
+        self._broadcast_script(title, "bag_expand", {"size": size, "hammer": hammer})
+
+    def broadcast_job_upgrade(self) -> None:
+        self._broadcast_script("一键进阶", "job_upgrade")
+
+    def broadcast_guild_join(self) -> None:
+        gid = (self.guild_id_var.get() or "").strip()
+        self.guild_id_var.set(gid)
+        if not gid:
+            messagebox.showwarning("没有公会ID", "先填公会ID。", parent=self.root)
+            return
+        cfg = load_settings()
+        cfg["central_guild_id"] = gid
+        try:
+            save_settings(cfg)
+        except OSError:
+            pass
+        self._broadcast_script("加入公会", "guild_join", {"id": gid})
+
+    def broadcast_guild_quit(self) -> None:
+        self._broadcast_script("退出公会", "guild_quit")
+
+    def broadcast_guild_sign(self) -> None:
+        claim = bool(self.guild_claim_var.get())
+        self._save_guild_claim()
+        self._broadcast_script("公会签到", "guild_sign", {"claim": claim})
+
+    def _save_guild_claim(self) -> None:
+        cfg = load_settings()
+        cfg["central_guild_claim_award"] = bool(self.guild_claim_var.get())
+        try:
+            save_settings(cfg)
+        except OSError:
+            pass
+
+    def broadcast_hp_pool(self) -> None:
+        label = (self.hp_pool_combo.get() or "").strip()
+        modes = {"全队开": 1, "全队关": 2, "队长开队员关": 3}
+        mode = modes.get(label, 0)
+        if mode == 0:
+            messagebox.showwarning("选项无效", "请选择全队开、全队关，或队长开队员关。", parent=self.root)
+            return
+        cfg = load_settings()
+        cfg["central_hp_pool"] = mode
+        try:
+            save_settings(cfg)
+        except OSError:
+            pass
+        self._broadcast_script("打开血魔池", "hp_pool", {"mode": mode})
+
+    def broadcast_switch_captain(self) -> None:
+        raw = str(self.switch_captain_var.get() or "").strip()
+        try:
+            index = int(raw)
+        except ValueError:
+            index = 0
+        if index < 1 or index > 5:
+            messagebox.showwarning(
+                "第几人无效",
+                "第几人要填 1 到 5。1 号是现在的队长。会点这个人的多控头像，控制和队长一起切过去。",
+                parent=self.root,
+            )
+            return
+        cfg = load_settings()
+        cfg["central_switch_captain"] = str(index)
+        try:
+            save_settings(cfg)
+        except OSError:
+            pass
+        self._broadcast_script(
+            "切换队长", "switch_captain", {"index": index}, instant=True
+        )
+
+    def broadcast_switch_line(self) -> None:
+        raw = str(self.switch_line_var.get() or "").strip()
+        try:
+            line = int(raw)
+        except ValueError:
+            line = 0
+        if line < 1:
+            messagebox.showwarning("线路无效", "线路必须是大于 0 的整数。", parent=self.root)
+            return
+        self._broadcast_script("一键换线", "switch_line", {"line": line}, instant=True)
+
     def broadcast_save_gold(self) -> None:
-        self._broadcast_script("存钱", "save_gold")
+        take = bool(self.save_gold_captain_take_var.get())
+        self._save_save_gold_captain_take()
+        self._broadcast_script("存钱", "save_gold", {"captain_take": take})
+
+    def broadcast_split_gold(self) -> None:
+        raw = (self.split_gold_var.get() or "").strip()
+        try:
+            each = int(raw)
+        except ValueError:
+            each = 0
+        if each <= 0:
+            messagebox.showwarning("金额无效", "请填写大于 0 的金额。不填不能运行。", parent=self.root)
+            return
+        self.split_gold_var.set(str(each))
+        cfg = load_settings()
+        cfg["central_split_gold"] = str(each)
+        try:
+            save_settings(cfg)
+        except OSError:
+            pass
+        self._broadcast_script("分钱", "split_gold", {"each": each})
+
+    def broadcast_crystal_elem(self) -> None:
+        nums = self._read_crystal_elem()
+        reason = self._crystal_elem_reason(nums)
+        if reason:
+            messagebox.showwarning(
+                "元素无效",
+                reason + "。例如 9 0 0 1 可以，9 0 1 0 不行。",
+                parent=self.root,
+            )
+            return
+        self.crystal_earth_var.set(str(nums[0]))
+        self.crystal_water_var.set(str(nums[1]))
+        self.crystal_fire_var.set(str(nums[2]))
+        self.crystal_wind_var.set(str(nums[3]))
+        cfg = load_settings()
+        cfg["central_crystal_earth"] = str(nums[0])
+        cfg["central_crystal_water"] = str(nums[1])
+        cfg["central_crystal_fire"] = str(nums[2])
+        cfg["central_crystal_wind"] = str(nums[3])
+        try:
+            save_settings(cfg)
+        except OSError:
+            pass
+        self._broadcast_script(
+            "改水晶元素",
+            "crystal_elem",
+            {"earth": nums[0], "water": nums[1], "fire": nums[2], "wind": nums[3]},
+        )
+
+    def _read_crystal_elem(self):
+        nums = []
+        for var in (
+            self.crystal_earth_var,
+            self.crystal_water_var,
+            self.crystal_fire_var,
+            self.crystal_wind_var,
+        ):
+            raw = (var.get() or "").strip()
+            if raw == "":
+                return None
+            try:
+                nums.append(int(raw))
+            except ValueError:
+                return None
+        return nums
+
+    def _crystal_elem_reason(self, nums) -> str:
+        if not nums or len(nums) != 4:
+            return "地水火风四个都要填整数"
+        if any(n < 0 for n in nums):
+            return "元素不能是负数"
+        if sum(nums) != 10:
+            return "地水火风加起来要等于10"
+        used = [i for i, n in enumerate(nums) if n > 0]
+        if len(used) < 1 or len(used) > 2:
+            return "只能有1种或2种属性"
+        if len(used) == 2 and not (used[1] - used[0] == 1 or (used[0] == 0 and used[1] == 3)):
+            return "两种属性必须相邻，地火和水风不行"
+        return ""
+
+    def broadcast_coin_box(self) -> None:
+        def params_for(iid: str):
+            code, err = self._resolve_trade_secondary_code(iid)
+            if code is None:
+                return None, err
+            return {"code": code or "", "allow10": allow10}, ""
+
+        allow10 = bool(self.coin_box_allow10_var.get())
+        self._save_coin_box_allow10()
+        self._broadcast_script("魔币换箱", "coin_box", params_for=params_for)
 
     def broadcast_skip_anim(self) -> None:
         self._broadcast_script("打开跳过动画", "skip_anim", instant=True)
@@ -3880,6 +6566,10 @@ def main(argv: list[str] | None = None) -> int:
         help="只登录进游戏，不拉离线多控、不召唤",
     )
     args = parser.parse_args(argv)
+    try:
+        ipc.cleanup_dead_instances()
+    except Exception:
+        pass
     if args.launch:
         try:
             return cli_launch_and_login(args.launch, login_only=args.login_only)

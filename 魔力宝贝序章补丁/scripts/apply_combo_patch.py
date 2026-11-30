@@ -37,7 +37,13 @@ from patch_slack import assert_combo_slack_ok, format_slack_summary
 STATE_PATH = toolkit_root() / "combo_patch_state.json"
 
 DEFAULT_GIFT_CODES = [
-    "mlbb0930",
+    "mlbb1121",
+    "VIP666",
+    "VIP777",
+    "VIP888",
+    "VIP999",
+    "MLBB666",
+    "MLBB777",
 ]
 
 
@@ -1683,12 +1689,9 @@ def apply_combo(
     aoe_flag = sync_single_to_aoe_flag(hotfix.parent, aoe_on)
     aoe_ui_flag = sync_single_to_aoe_ui_flag(hotfix.parent, single_to_aoe_ui)
     if aoe_ui_flag and aoe_flag:
-        aoe_note = "圣骑士魔剑士：显示并默认开启（助手战斗页可关）"
+        _emit_combo(messages, on_log, "圣骑士魔剑士：显示并默认开启（助手战斗页可关）")
     elif aoe_ui_flag:
-        aoe_note = "圣骑士魔剑士：显示，默认关闭（面板内手动开）"
-    else:
-        aoe_note = "圣骑士魔剑士：不显示、不开启"
-    _emit_combo(messages, on_log, aoe_note)
+        _emit_combo(messages, on_log, "圣骑士魔剑士：显示，默认关闭（面板内手动开）")
 
     state = {
         "vip": vip,

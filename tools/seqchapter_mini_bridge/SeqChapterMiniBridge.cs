@@ -311,6 +311,26 @@ public static class SeqChapterMiniBridge
                 return DoFetchMultiInfo(out msg);
             case "create_team":
                 return DoCreateTeam(out msg);
+            case "team_op":
+                return DoTeamOp(GetStr(prm, "op"), GetStr(prm, "id"), out msg);
+            case "summon_slot":
+                return DoSummonSlot(GetInt(prm, "index", 0), out msg);
+            case "stow_driver":
+                return DoStartScript(
+                    "TryStartStowDriverFromControl",
+                    new object[] { GetStr(prm, "mode") },
+                    out msg);
+            case "stow2_driver":
+                return DoStartScript(
+                    "TryStartStow2DriverFromControl",
+                    new object[] { GetStr(prm, "mode") },
+                    out msg);
+            case "record_point":
+                return DoStartScript(
+                    "TrySendRecordPointFromControl",
+                    new object[] { GetInt(prm, "index", 1) },
+                    out msg,
+                    "已发送");
             case "team_gather":
                 return DoTeamGather(out msg);
             case "click_multi_head":
@@ -323,14 +343,135 @@ public static class SeqChapterMiniBridge
                 return DoSwitchChar(GetInt(prm, "index", 0), out msg);
             case "one_key_summon":
                 return DoOneKeySummon(out msg);
+            case "overlap_main":
+                return DoOverlapMain(out msg);
+            case "summon_main":
+                return DoSummonMain(out msg);
+            case "summon_button":
+                return DoSummonButton(out msg);
+            case "summon_place":
+                return DoSummonPlace(out msg);
+            case "summon_at":
+                return DoSummonAt(
+                    GetInt(prm, "map", 0),
+                    GetInt(prm, "x", 0),
+                    GetInt(prm, "y", 0),
+                    out msg);
             case "open_helper_minimized":
                 return DoOpenHelperMinimized(out msg);
             case "money_farm":
                 return DoMoneyFarm(out msg);
+            case "brown":
+                return DoStartScript("TryStartBrownFromControl", null, out msg);
             case "daily":
                 return DoStartScript("TryStartDailyFromControl", null, out msg);
+            case "battle_pass":
+                return DoStartScript("TryStartBattlePassFromControl", null, out msg);
+            case "level_gift":
+                return DoStartScript("TryStartLevelGiftFromControl", null, out msg);
+            case "collect_word":
+                return DoStartScript(
+                    "TryStartCollectWordFromControl",
+                    new object[] { GetBool(prm, "money") },
+                    out msg);
+            case "gift_code":
+                return DoStartScript(
+                    "TryStartGiftCodeFromControl",
+                    new object[] { GetStr(prm, "code") },
+                    out msg);
+            case "month_card":
+                return DoStartScript(
+                    "TryStartMonthCardSetupFromControl",
+                    new object[] { GetBool(prm, "repair") },
+                    out msg);
+            case "pet_split":
+                return DoStartScript("TryStartPetSplitFromControl", null, out msg);
+            case "gold_pet_probe":
+                return DoStartScript(
+                    "TryProbeGoldPetFromControl",
+                    new object[] { GetBool(prm, "silver") },
+                    out msg,
+                    "已探测");
+            case "gold_pet_to_captain":
+                return DoStartScript(
+                    "TryStartGoldPetToCaptainFromControl",
+                    new object[] { GetBool(prm, "silver") },
+                    out msg);
+            case "gold_pet_send":
+                return DoStartScript(
+                    "TryStartGoldPetTradeAsSender",
+                    new object[] { GetStr(prm, "partner_uid"), GetBool(prm, "silver") },
+                    out msg);
+            case "gold_pet_recv":
+                return DoStartScript(
+                    "TryStartGoldPetTradeAsReceiver",
+                    new object[] { GetStr(prm, "expect_uid"), GetBool(prm, "silver") },
+                    out msg);
+            case "gold_pet_recycle":
+                return DoStartScript(
+                    "TryStartGoldPetRecycleFromControl",
+                    new object[] { GetBool(prm, "all"), GetBool(prm, "silver") },
+                    out msg);
+            case "sell_stone":
+                return DoStartScript("TryStartSellStoneFromControl", null, out msg);
+            case "skill_list":
+                return DoStartScript("TryListRoleSkillsFromControl", null, out msg, "已列出");
+            case "skill_learn":
+                return DoStartScript(
+                    "TryLearnRoleSkillsFromControl",
+                    new object[] { GetStr(prm, "skills"), GetStr(prm, "who") },
+                    out msg,
+                    "已启动");
+            case "vip_skill_read":
+                return DoStartScript("TryReadVipSkillsFromControl", null, out msg, "已");
+            case "vip_skill_apply":
+                return DoStartScript(
+                    "TryApplyVipSkillsFromControl",
+                    new object[] { GetStr(prm, "payload") },
+                    out msg,
+                    "已设置");
+            case "nav_go":
+                return DoStartScript(
+                    "TryStartNavGoFromControl",
+                    new object[]
+                    {
+                        GetInt(prm, "floor", 0),
+                        GetInt(prm, "x", 0),
+                        GetInt(prm, "y", 0),
+                        GetStr(prm, "name"),
+                    },
+                    out msg,
+                    "已");
+            case "hang_nav":
+                return DoStartScript(
+                    "TryStartHangNavFromControl",
+                    new object[]
+                    {
+                        GetInt(prm, "nav_id", 0),
+                        GetBool(prm, "transmit"),
+                        GetInt(prm, "way_id", 0),
+                        GetInt(prm, "floor", 0),
+                        GetInt(prm, "x", 0),
+                        GetInt(prm, "y", 0),
+                        GetStr(prm, "name"),
+                    },
+                    out msg);
             case "junk_drop":
                 return DoStartScript("TryStartJunkDropFromControl", null, out msg);
+            case "pet_equip_compose":
+                return DoStartScript("TryStartPetEquipComposeFromControl", null, out msg);
+            case "ore_bar":
+                return DoStartScript("TryStartOreBarFromControl", null, out msg);
+            case "area_extract_once":
+                return DoStartScript("TryStartAreaExtractOnceFromControl", null, out msg);
+            case "area_delete_once":
+                return DoStartScript("TryStartAreaDeleteOnceFromControl", null, out msg);
+            case "area_gather":
+                return DoStartScript(
+                    "TryStartAreaGatherFromControl",
+                    new object[] { GetInt(prm, "page", 0) },
+                    out msg,
+                    "已");
             case "dojo_run":
                 return DoStartScript("TryStartDojoFromControl", new object[] { GetInt(prm, "layer", 0) }, out msg);
             case "dojo_hell":
@@ -341,7 +482,10 @@ public static class SeqChapterMiniBridge
                     new object[] { GetInt(prm, "difficulty", 2) },
                     out msg);
             case "flora_heal":
-                return DoStartScript("TryStartFloraHealFromControl", null, out msg);
+                return DoStartScript(
+                    "TryStartFloraHealFromControl",
+                    new object[] { GetBool(prm, "town_only", false) },
+                    out msg);
             case "auto_point":
                 return DoStartScript("TryStartAutoPointFromControl", null, out msg, "已加点");
             case "brawl_sign":
@@ -356,6 +500,51 @@ public static class SeqChapterMiniBridge
                     "TryStartItemTransferFromControl",
                     new object[] { GetStr(prm, "keyword") },
                     out msg);
+            case "item_distribute":
+                return DoStartScript(
+                    "TryStartItemDistributeFromControl",
+                    new object[] { GetStr(prm, "keyword"), GetBool(prm, "use") },
+                    out msg);
+            case "named_drop":
+                return DoStartScript(
+                    "TryStartNamedDropFromControl",
+                    new object[] { GetStr(prm, "keyword") },
+                    out msg);
+            case "named_use":
+                return DoStartScript(
+                    "TryStartNamedUseFromControl",
+                    new object[] { GetStr(prm, "keyword"), GetBool(prm, "captain") },
+                    out msg);
+            case "pet_equip_pipe":
+                return DoStartScript(
+                    "TryStartPetEquipPipeFromControl",
+                    new object[] { GetBool(prm, "store_high") },
+                    out msg);
+            case "escort_battle":
+                return DoStartScript(
+                    "TryStartEscortBattleFromControl",
+                    new object[] { GetBool(prm, "compose") },
+                    out msg,
+                    "已");
+            case "gem6_transfer":
+                return DoStartScript("TryStartGem6TransferFromControl", null, out msg);
+            case "gem7_transfer":
+                return DoStartScript("TryStartGem7TransferFromControl", null, out msg);
+            case "village_warp":
+                return DoStartScript(
+                    "TryStartVillageWarpFromControl",
+                    new object[]
+                    {
+                        GetInt(prm, "id", 0),
+                        GetStr(prm, "island"),
+                        GetStr(prm, "name"),
+                    },
+                    out msg,
+                    "已");
+            case "ninja_point":
+                return DoStartScript("TryStartNinjaPointFromControl", null, out msg, "已加点");
+            case "free_reset":
+                return DoStartScript("TryStartFreeResetFromControl", null, out msg);
             case "trade_probe":
                 return DoStartScript(
                     "TryProbePlayerTradeItemsFromControl",
@@ -424,6 +613,48 @@ public static class SeqChapterMiniBridge
                         GetInt(prm, "max_slots", 0),
                     },
                     out msg);
+            case "pet_equip_view":
+                return DoStartScript(
+                    "TryViewPetEquipFromControl",
+                    null,
+                    out msg,
+                    "已查看");
+            case "baptism_view":
+                return DoStartScript(
+                    "TryViewBaptismFromControl",
+                    null,
+                    out msg,
+                    "已查看");
+            case "baptism_sell":
+                return DoStartScript(
+                    "TryStartBaptismSellFromControl",
+                    new object[] { GetStr(prm, "indexes") },
+                    out msg);
+            case "baptism_appraise":
+                return DoStartScript(
+                    "TryStartBaptismAppraiseFromControl",
+                    null,
+                    out msg);
+            case "pet_trade_probe":
+                return DoStartScript(
+                    "TryProbePetEquipTradeFromControl",
+                    null,
+                    out msg,
+                    "已探测");
+            case "pet_trade_send":
+                return DoStartScript(
+                    "TryStartPetEquipTradeAsSender",
+                    new object[]
+                    {
+                        GetStr(prm, "partner_uid"),
+                        GetInt(prm, "max_slots", 0),
+                    },
+                    out msg);
+            case "pet_trade_compose":
+                return DoStartScript(
+                    "TryStartPetTradeComposeFromControl",
+                    null,
+                    out msg);
             case "start_encounter":
                 return DoStartScript("TryStartEncounterFromControl", null, out msg, "已");
             case "stop_encounter":
@@ -431,8 +662,111 @@ public static class SeqChapterMiniBridge
             case "fast_punch":
             case "one_key_punch":
                 return DoStartScript("TryStartFastPunchFromControl", null, out msg, "已打卡");
+            case "login_gate":
+                return DoStartScript("TryReturnLoginPointFromControl", null, out msg, "已");
+            case "bag_expand":
+                return DoStartScript(
+                    "TryStartBagExpandFromControl",
+                    new object[] { GetInt(prm, "size", 0), GetBool(prm, "hammer") },
+                    out msg);
+            case "job_upgrade":
+                return DoStartScript("TryStartJobUpgradeFromControl", null, out msg);
+            case "guild_join":
+                return DoStartScript(
+                    "TryStartGuildJoinFromControl",
+                    new object[] { GetStr(prm, "id") },
+                    out msg);
+            case "guild_quit":
+                return DoStartScript("TryStartGuildQuitFromControl", null, out msg);
+            case "guild_sign":
+                return DoStartScript(
+                    "TryStartGuildSignFromControl",
+                    new object[] { GetBool(prm, "claim") },
+                    out msg);
+            case "karamay":
+                return DoStartScript("TryStartKaramayFromControl", null, out msg);
+            case "ninja_job":
+                return DoStartScript("TryStartNinjaJobFromControl", null, out msg);
+            case "crystal_elem":
+                return DoStartScript(
+                    "TryStartCrystalElementFromControl",
+                    new object[]
+                    {
+                        GetInt(prm, "earth", -1),
+                        GetInt(prm, "water", -1),
+                        GetInt(prm, "fire", -1),
+                        GetInt(prm, "wind", -1),
+                    },
+                    out msg);
+            case "hp_pool":
+                return DoStartScript(
+                    "TryStartHpPoolFromControl",
+                    new object[] { GetInt(prm, "mode", 0) },
+                    out msg);
+            case "switch_captain":
+                return DoStartScript(
+                    "TrySwitchCaptainFromControl",
+                    new object[] { GetInt(prm, "index", 0) },
+                    out msg,
+                    "已");
+            case "switch_line":
+                return DoStartScript(
+                    "TrySwitchLineFromControl",
+                    new object[] { GetInt(prm, "line", 0) },
+                    out msg,
+                    "已");
+            case "escort_list":
+                return DoStartScript("TryListEscortTasksFromControl", null, out msg, "已列出");
+            case "shop_list":
+                return DoStartScript(
+                    "TryShopListFromControl",
+                    new object[] { GetStr(prm, "kind") },
+                    out msg,
+                    "已请求");
+            case "shop_read":
+                return DoStartScript("TryReadShopListFromControl", null, out msg, "已列出");
+            case "shop_buy":
+                return DoStartScript(
+                    "TryShopBuyFromControl",
+                    new object[]
+                    {
+                        GetStr(prm, "kind"),
+                        GetStr(prm, "ids"),
+                        GetInt(prm, "count", 1),
+                        GetInt(prm, "tab", 0),
+                        GetInt(prm, "currency", 0),
+                    },
+                    out msg,
+                    "已购买");
+            case "escort_start":
+                return DoStartScript(
+                    "TryStartEscortFromControl",
+                    new object[] { GetStr(prm, "ids") },
+                    out msg,
+                    "已启动");
+            case "escort_stop":
+                return DoStartScript("TryStopEscortFromControl", null, out msg, "已停止");
+            case "baptism_prep":
+                return DoStartScript("TryStartBaptismReadyFromControl", null, out msg);
             case "save_gold":
-                return DoStartScript("TryStartSaveGoldFromControl", null, out msg);
+                return DoStartScript(
+                    "TryStartSaveGoldFromControl",
+                    new object[] { GetBool(prm, "captain_take") },
+                    out msg);
+            case "split_gold":
+                return DoStartScript(
+                    "TryStartSplitGoldFromControl",
+                    new object[] { GetInt(prm, "each", 0) },
+                    out msg);
+            case "coin_box":
+                return DoStartScript(
+                    "TryStartCoinExchangeFromControl",
+                    new object[]
+                    {
+                        prm == null ? "" : GetStr(prm, "code"),
+                        GetBool(prm, "allow10"),
+                    },
+                    out msg);
             case "skip_anim":
                 return DoStartScript("TryEnableSkipAnimFromControl", null, out msg, "已");
             case "disconnect":
@@ -971,6 +1305,434 @@ public static class SeqChapterMiniBridge
         return true;
     }
 
+    /// <summary>当前主控发重叠站位。返回以「已」开头。</summary>
+    private static bool DoOverlapMain(out string msg)
+    {
+        msg = "";
+        var uid = GetStaticString("PlayerDataHolder", "MainPlayerUid");
+        if (string.IsNullOrEmpty(uid))
+        {
+            msg = "没有主控";
+            return false;
+        }
+
+        if (!DoTeamOp("重叠站位", uid, out msg))
+        {
+            return false;
+        }
+
+        Tip("已重叠站位");
+        msg = "已重叠站位";
+        return true;
+    }
+
+    /// <summary>用主控角色发一键召唤，不看多控当前选中。返回以「已」开头。</summary>
+    private static bool DoSummonMain(out string msg)
+    {
+        msg = "";
+        var uid = GetStaticString("PlayerDataHolder", "MainPlayerUid");
+        if (string.IsNullOrEmpty(uid))
+        {
+            msg = "没有主控";
+            return false;
+        }
+
+        var teamMgr = GetManagerInstance("TeamManager");
+        if (teamMgr == null || teamMgr.GetType().GetMethod("SendMulti") == null)
+        {
+            msg = "SendMulti missing";
+            return false;
+        }
+
+        SendMultiForUid("一键召唤", uid);
+        Tip("一键召唤中");
+        msg = "已召唤";
+        return true;
+    }
+
+    /// <summary>
+    /// 与面板「一键召唤」同一包。按钮只在选中主控时出现，Id 就是主控。
+    /// 地图、楼层是 playerData 的字段，坐标是 location 属性。不能走 SendMultiForUid，那个把地图读成 0、坐标读成空。
+    /// </summary>
+    private static bool DoSummonButton(out string msg)
+    {
+        msg = "";
+        var uid = GetStaticString("PlayerDataHolder", "MainPlayerUid");
+        if (string.IsNullOrEmpty(uid))
+        {
+            msg = "没有主控";
+            return false;
+        }
+
+        int mapId;
+        int floor;
+        object location;
+        if (!TryReadMainPlace(out mapId, out floor, out location, out msg))
+        {
+            return false;
+        }
+
+        var teamMgr = GetManagerInstance("TeamManager");
+        var sendMulti = teamMgr == null ? null : teamMgr.GetType().GetMethod("SendMulti");
+        if (teamMgr == null || sendMulti == null)
+        {
+            msg = "SendMulti missing";
+            return false;
+        }
+
+        sendMulti.Invoke(teamMgr, new object[] { "一键召唤", mapId, floor, location, uid });
+        Tip("一键召唤中");
+        msg = "已召唤";
+        return true;
+    }
+
+    /// <summary>回「已读 地图号 x y」。地图号是导航用的 currentFloor。</summary>
+    private static bool DoSummonPlace(out string msg)
+    {
+        msg = "";
+        int mapId;
+        int floor;
+        object location;
+        if (!TryReadMainPlace(out mapId, out floor, out location, out msg))
+        {
+            return false;
+        }
+
+        int x;
+        int y;
+        if (!TryReadVector2(location, out x, out y))
+        {
+            msg = "读不到坐标";
+            return false;
+        }
+
+        var navMap = ReadNavMapNumber();
+        if (navMap <= 0)
+        {
+            navMap = floor;
+        }
+
+        if (navMap <= 0)
+        {
+            msg = "读不到地图";
+            return false;
+        }
+
+        msg = "已读 " + navMap + " " + x + " " + y;
+        return true;
+    }
+
+    /// <summary>
+    /// 地图号用导航的那一个，填进包的 Floor。
+    /// playerData.mapId 经常是 0，仍原样放进 Mapid，不拿它当地图号。
+    /// </summary>
+    private static bool DoSummonAt(int mapNumber, int x, int y, out string msg)
+    {
+        msg = "";
+        if (mapNumber <= 0)
+        {
+            msg = "地图号不对";
+            return false;
+        }
+
+        var uid = GetStaticString("PlayerDataHolder", "MainPlayerUid");
+        if (string.IsNullOrEmpty(uid))
+        {
+            msg = "没有主控";
+            return false;
+        }
+
+        var location = MakeVector2Int(x, y);
+        if (location == null)
+        {
+            msg = "坐标做不出来";
+            return false;
+        }
+
+        var teamMgr = GetManagerInstance("TeamManager");
+        var sendMulti = teamMgr == null ? null : teamMgr.GetType().GetMethod("SendMulti");
+        if (teamMgr == null || sendMulti == null)
+        {
+            msg = "SendMulti missing";
+            return false;
+        }
+
+        int liveMapId;
+        ReadLiveMapId(out liveMapId);
+        sendMulti.Invoke(teamMgr, new object[] { "一键召唤", liveMapId, mapNumber, location, uid });
+        Tip("一键召唤中");
+        msg = "已召唤";
+        return true;
+    }
+
+    private static bool TryReadVector2(object vec, out int x, out int y)
+    {
+        x = 0;
+        y = 0;
+        if (vec == null)
+        {
+            return false;
+        }
+
+        // 导航和总览按 x / X 读。只认属性 x 和字段 m_X 时，字段名叫 x 就拆不出来。
+        var px = ReadInstanceMember(vec, "x")
+            ?? ReadInstanceMember(vec, "X")
+            ?? ReadInstanceMember(vec, "m_X")
+            ?? ReadInstanceMember(vec, "m_x");
+        var py = ReadInstanceMember(vec, "y")
+            ?? ReadInstanceMember(vec, "Y")
+            ?? ReadInstanceMember(vec, "m_Y")
+            ?? ReadInstanceMember(vec, "m_y");
+        if (px == null || py == null)
+        {
+            object first = null;
+            object second = null;
+            var flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+            foreach (var field in vec.GetType().GetFields(flags))
+            {
+                if (field.FieldType != typeof(int))
+                {
+                    continue;
+                }
+
+                if (first == null)
+                {
+                    first = field.GetValue(vec);
+                }
+                else if (second == null)
+                {
+                    second = field.GetValue(vec);
+                    break;
+                }
+            }
+
+            px = px ?? first;
+            py = py ?? second;
+        }
+
+        if (px == null || py == null)
+        {
+            return false;
+        }
+
+        x = Convert.ToInt32(px);
+        y = Convert.ToInt32(py);
+        return true;
+    }
+
+    private static object ReadInstanceMember(object obj, string name)
+    {
+        if (obj == null || string.IsNullOrEmpty(name))
+        {
+            return null;
+        }
+
+        var flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
+        for (var t = obj.GetType(); t != null && t != typeof(object); t = t.BaseType)
+        {
+            try
+            {
+                var prop = t.GetProperty(name, flags);
+                if (prop != null)
+                {
+                    var value = prop.GetValue(obj, null);
+                    if (value != null)
+                    {
+                        return value;
+                    }
+                }
+            }
+            catch
+            {
+                // 换下一个声明
+            }
+
+            try
+            {
+                var field = t.GetField(name, flags);
+                if (field != null)
+                {
+                    return field.GetValue(obj);
+                }
+            }
+            catch
+            {
+                // 换下一个声明
+            }
+        }
+
+        return null;
+    }
+
+    private static object ReadStaticMember(Type type, string name)
+    {
+        if (type == null || string.IsNullOrEmpty(name))
+        {
+            return null;
+        }
+
+        var flags = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.FlattenHierarchy;
+        try
+        {
+            var prop = type.GetProperty(name, flags);
+            if (prop != null)
+            {
+                var value = prop.GetValue(null, null);
+                if (value != null)
+                {
+                    return value;
+                }
+            }
+        }
+        catch
+        {
+            // 再试字段
+        }
+
+        try
+        {
+            return type.GetField(name, flags)?.GetValue(null);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static object MakeVector2Int(int x, int y)
+    {
+        var t = FindType("Vector2Int");
+        if (t == null)
+        {
+            return null;
+        }
+
+        foreach (var ctor in t.GetConstructors(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
+        {
+            var ps = ctor.GetParameters();
+            if (ps.Length != 2)
+            {
+                continue;
+            }
+
+            try
+            {
+                return ctor.Invoke(new object[] { x, y });
+            }
+            catch
+            {
+                // try next
+            }
+        }
+
+        return null;
+    }
+
+    private static int ReadNavMapNumber()
+    {
+        var host = FindType("MapManager");
+        if (host == null)
+        {
+            return 0;
+        }
+
+        for (var t = host; t != null; t = t.BaseType)
+        {
+            foreach (var name in new[] { "instance", "Instance" })
+            {
+                try
+                {
+                    var prop = t.GetProperty(
+                        name,
+                        BindingFlags.Public | BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.FlattenHierarchy);
+                    var inst = prop == null ? null : prop.GetValue(null, null);
+                    if (inst == null)
+                    {
+                        continue;
+                    }
+
+                    var floor = ReadInstanceMember(inst, "currentFloor")
+                        ?? ReadInstanceMember(inst, "m_CurrentFloor");
+                    var n = Convert.ToInt32(floor ?? 0);
+                    if (n > 0)
+                    {
+                        return n;
+                    }
+                }
+                catch
+                {
+                    // 换下一个单例入口
+                }
+            }
+        }
+
+        return 0;
+    }
+
+    private static void ReadLiveMapId(out int mapId)
+    {
+        mapId = 0;
+        var holder = FindType("PlayerDataHolder");
+        var playerData = holder == null
+            ? null
+            : holder.GetProperty("playerData", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)
+                ?.GetValue(null, null);
+        if (playerData == null)
+        {
+            return;
+        }
+
+        var mapField = playerData.GetType().GetField(
+            "mapId",
+            BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        if (mapField == null)
+        {
+            return;
+        }
+
+        mapId = Convert.ToInt32(mapField.GetValue(playerData) ?? 0);
+    }
+
+    private static bool TryReadMainPlace(out int mapId, out int floor, out object location, out string msg)
+    {
+        mapId = 0;
+        floor = 0;
+        location = null;
+        msg = "";
+        var holder = FindType("PlayerDataHolder");
+        var playerData = holder == null
+            ? null
+            : holder.GetProperty("playerData", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)
+                ?.GetValue(null, null);
+        if (playerData == null)
+        {
+            msg = "没有玩家数据";
+            return false;
+        }
+
+        var flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+        var mapField = playerData.GetType().GetField("mapId", flags);
+        var floorField = playerData.GetType().GetField("floor", flags);
+        if (mapField == null || floorField == null)
+        {
+            msg = "读不到地图";
+            return false;
+        }
+
+        mapId = Convert.ToInt32(mapField.GetValue(playerData) ?? 0);
+        floor = Convert.ToInt32(floorField.GetValue(playerData) ?? 0);
+        location = ReadStaticMember(holder, "location")
+            ?? ReadStaticMember(holder, "m_location")
+            ?? ReadStaticMember(holder, "serverLocation");
+        if (location == null)
+        {
+            msg = "读不到坐标";
+            return false;
+        }
+
+        return true;
+    }
+
     private static bool DoCloseSharePanel(out string msg)
     {
         msg = "";
@@ -1083,6 +1845,51 @@ public static class SeqChapterMiniBridge
 
         sendOp.Invoke(teamMgr, new object[] { "创建队伍", "" });
         msg = "create team sent";
+        return true;
+    }
+
+    private static bool DoTeamOp(string op, string id, out string msg)
+    {
+        msg = "";
+        if (op != "创建队伍" && op != "解散队伍" && op != "重叠站位" && op != "加入队伍")
+        {
+            msg = "未知组队操作";
+            return false;
+        }
+
+        var teamMgr = GetManagerInstance("TeamManager");
+        var sendOp = teamMgr?.GetType().GetMethod("SendOperation");
+        if (teamMgr == null || sendOp == null)
+        {
+            msg = "SendOperation missing";
+            return false;
+        }
+
+        sendOp.Invoke(teamMgr, new object[] { op, id ?? "" });
+        msg = "已发 " + op;
+        return true;
+    }
+
+    private static bool DoSummonSlot(int index, out string msg)
+    {
+        msg = "";
+        var multi = GetManagerProperty("TeamManager", "MultiInfo");
+        var players = GetProperty(multi, "Players") as IList;
+        if (players == null || index < 0 || index >= players.Count)
+        {
+            msg = "没有第" + (index + 1) + "人";
+            return false;
+        }
+
+        var uid = GetProperty(players[index], "Uid") as string;
+        if (string.IsNullOrEmpty(uid))
+        {
+            msg = "第" + (index + 1) + "人没有 uid";
+            return false;
+        }
+
+        SendMultiForUid("一键召唤", uid);
+        msg = "已召唤 第" + (index + 1) + "人";
         return true;
     }
 
@@ -1355,7 +2162,8 @@ public static class SeqChapterMiniBridge
 
             if (closeMsg.IndexOf("not open", StringComparison.OrdinalIgnoreCase) >= 0)
             {
-                if (Now() - _workflowUntilStarted.Value > 20.0)
+                // 最多等 5 秒。到点还没弹出就当没分享，接着记拉取成功。
+                if (Now() - _workflowUntilStarted.Value > 5.0)
                 {
                     _workflow.Dequeue();
                     _workflowUntilStarted = null;
@@ -1367,7 +2175,7 @@ public static class SeqChapterMiniBridge
                 return;
             }
 
-            if (Now() - _workflowUntilStarted.Value > 20.0)
+            if (Now() - _workflowUntilStarted.Value > 5.0)
             {
                 _workflow.Dequeue();
                 _workflowUntilStarted = null;
@@ -2634,10 +3442,40 @@ internal static class MiniJson
     private static IEnumerable<string> SplitTop(string s)
     {
         var depth = 0;
+        var inStr = false;
+        var escape = false;
         var start = 0;
         for (var i = 0; i < s.Length; i++)
         {
             var c = s[i];
+            if (inStr)
+            {
+                if (escape)
+                {
+                    escape = false;
+                    continue;
+                }
+
+                if (c == '\\')
+                {
+                    escape = true;
+                    continue;
+                }
+
+                if (c == '"')
+                {
+                    inStr = false;
+                }
+
+                continue;
+            }
+
+            if (c == '"')
+            {
+                inStr = true;
+                continue;
+            }
+
             if (c == '{' || c == '[')
             {
                 depth++;

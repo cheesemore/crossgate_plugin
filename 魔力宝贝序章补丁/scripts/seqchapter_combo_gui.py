@@ -152,7 +152,7 @@ class ComboPatchApp:
         self.inject_bridge_var = tk.BooleanVar(value=True)
         self.customer_gm_var = tk.BooleanVar(value=True)
         self.customer_gm_mode_var = tk.StringVar(value="autoskill")
-        self.map_sprint_var = tk.BooleanVar(value=True)  # 本地默认 8 速
+        self.map_sprint_var = tk.BooleanVar(value=False)  # 本地默认不打移动加速
         self.map_sprint_scale_var = tk.StringVar(value="8")
         self.battle_longpress_var = tk.BooleanVar(value=True)
         self.level_one_include_all_var = tk.BooleanVar(value=True)
@@ -163,7 +163,7 @@ class ComboPatchApp:
         self.combat_accel_var = tk.BooleanVar(value=False)  # 战斗加速方案2 默认关（加速类，连带掐断上报）
         self.daily_claim_var = tk.BooleanVar(value=True)
         self.newbie_gift_code_var = tk.BooleanVar(value=True)
-        self.boss_key_fps_var = tk.BooleanVar(value=True)
+        self.boss_key_fps_var = tk.BooleanVar(value=False)
         self.wiki_fps_var = tk.BooleanVar(value=False)
         self.wiki_test_ui_var = tk.BooleanVar(value=True)
         self.battle_appear_var = tk.BooleanVar(value=False)
@@ -318,7 +318,7 @@ class ComboPatchApp:
 
         ttk.Checkbutton(
             tab_common,
-            text="切后台/老板键限帧（默认开；失焦或隐藏时 30FPS，恢复时还原）",
+            text="切后台/老板键限帧（默认关；勾选后失焦或隐藏时 30FPS，恢复时还原）",
             variable=self.boss_key_fps_var,
         ).pack(anchor=tk.W, pady=(8, 0))
 

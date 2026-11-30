@@ -3,8 +3,7 @@
 """构建「傻瓜补丁」独立包 → <游戏目录上级>/发布plugin/*.zip。
 
 默认打两版：融合版、高阶版。说明不提龙族。
-融合版不显示、不开启「圣骑士魔剑士」，说明里也不写。
-高阶版显示该按钮并默认开启，说明里单独写这一段。
+圣骑士魔剑士：融合版、高阶版没有按钮。自用版显示按钮，默认关闭，需要手动打开。
 
 发布目录：相对游戏根的上一级 ``发布plugin``（本机常见为 ``../发布plugin``，
 勿写死盘符；也可用环境变量 SEQCHAPTER_RELEASE_DIR 覆盖）。
@@ -83,6 +82,7 @@ ANIMATOR_DATA = [
 # 默认打融合版 + 高阶版。九动版已停发，忽略任何 --nine-pack 类参数。
 APP_NAME = "傻瓜补丁_融合版"
 ADVANCED_APP_NAME = "傻瓜补丁_高阶版"
+SELF_USE_APP_NAME = "傻瓜补丁_自用版"
 # 「带龙族」版：与「原版」唯一区别是护航面板显示龙族循环 A/B 按钮（包内含 带龙族.flag）。
 DRAGON_APP_NAME = "傻瓜补丁_带龙族"
 PANEL_MODES = "常规 / 抓宠（无宠二动）/ 抓宠 / 抓宠卖银币 / 烧卡 / 计数挂机 / 采集自动提取"
@@ -106,9 +106,10 @@ SERIES_CLEANUP_PREFIXES.extend(
 ENTRY = SCRIPTS_DIR / "foolproof_gui.py"
 BAT_NAME = "一键打补丁.bat"
 
-# 中控（随包发布）：源码在「序章中控」，入口 central_control_gui.py，
-# 依赖「序章助手共享/assistant_common」和同目录 monitor_tab.py。PyInstaller 打成独立 exe。
-LAUNCHER_ENTRY = GAME_ROOT / "序章中控" / "scripts" / "central_control_gui.py"
+# 中控（随包发布）：源码在「序章中控-升级版」。升级版已覆盖普通中控，并带打钱、护航。
+# 依赖「序章助手共享/assistant_common」、同目录 monitor_tab.py 与 money_farm_*.py。
+# PyInstaller 打成独立 exe，包内目录仍叫「中控」。
+LAUNCHER_ENTRY = GAME_ROOT / "序章中控-升级版" / "scripts" / "central_control_gui.py"
 LAUNCHER_SHARED = GAME_ROOT / "序章助手共享"
 LAUNCHER_NAME = "中控"
 
@@ -150,14 +151,27 @@ pause
 """
 
 
-def _readme_content(app_name: str, *, advanced: bool = False) -> str:
-    paladin = ""
-    if advanced:
-        paladin = """
-【高阶：圣骑士魔剑士】
-· 助手战斗页显示「圣骑士魔剑士」，打补丁后默认开启，面板内可关
-· 白名单单体技能改为群体；大乱斗 / PVP 会强制关闭
+def _readme_content(app_name: str, *, advanced: bool = False, self_use: bool = False) -> str:
+    if self_use:
+        return f"""魔力宝贝：序章 — {app_name}
+
+【本包做什么】
+· 自用全功能：私有脚本保留，百人怪物组记录 / AI学习保留
+· 侧栏「百科」→ 助手面板，战斗模式：{PANEL_MODES}
+· 跳过动画默认开（大乱斗 / PVP 会强制关）
+· 战斗页「圣骑士魔剑士」：显示，默认关闭，需要手动打开（大乱斗 / PVP 会强制关）
+· 移动加速默认不勾（地图原速）
+· 战斗加速、加速2 仍默认不勾
+· 中控带私有指令（慎用页，含 6 级、7 级宝石传递）
+· 分享改日常、默认礼包码带上
+· 随包附「中控」和「窗口监视.exe」
+
+【用法】
+1. 关掉游戏，解压到游戏目录（与 cg37.exe 同级或子文件夹）
+2. 双击「一键打补丁.bat」
+3. 点「一键打补丁」
 """
+
     return f"""魔力宝贝：序章 — {app_name}
 
 【本包做什么】
@@ -170,17 +184,16 @@ def _readme_content(app_name: str, *, advanced: bool = False) -> str:
 · 护航面板含七夕 #119 循环（阿凯版/哥拉尔版；存兑换券后计一轮，丢队长绿/红头盔后再法兰治疗，然后下一轮；临时活动）
 · 界面外层选项：「战斗加速」（默认关：开启→战斗倍速+心跳回传1.5x，会连带掐断倍速检测上报；关→原速+心跳回传1.0x）、「跳帧（切后台/老板键限帧 30FPS）」与「中控适配功能」（默认不打：勾选=注入精简桥接，供包内「中控」登录/拉多控/一键召唤/下发指令；占 hotfixdata 容量）
 · 默认含：分享改日常、礼包码
-· 随包附「中控」（中控\\中控.exe，界面「启动中控」按钮）：中控需要打「中控适配功能」才能连接游戏
+· 随包附「中控」（升级版，中控\\中控.exe，界面「启动中控」按钮）：含登录/拉多控/一键召唤/下发指令/护航/打钱；需要打「中控适配功能」才能连接游戏
 · 随包附「窗口监视.exe」（包根，也可「启动窗口监视.bat」或界面按钮）：右下角置顶，刷新 cg37 标题；可填 Bark；左侧选中窗口「开启/关闭监控」决定哪些进护航战斗监控（金色）；仅已监控窗口在停战/180秒无战斗结束/卡死时 Bark（10 分钟最多 1 次）
 · 勾选「移动加速」可在打补丁时一并开启
-{paladin}
 【用法】
 1. 关掉游戏，解压到游戏目录（与 cg37.exe 同级或子文件夹）
 2. 双击「一键打补丁.bat」
 3. 勾选/取消「战斗加速」「跳帧」「中控适配功能」后点「一键打补丁」
 4. 进游戏用百科面板切换战斗模式
 5. 换皮预览：界面「启动动画预览」（依赖上方填写的游戏目录资源）
-6. 中控：界面「启动中控」→ 勾选「中控适配功能」打补丁后，中控可登录/拉多控/一键召唤/下发指令
+6. 中控：界面「启动中控」→ 勾选「中控适配功能」打补丁后，中控可登录/拉多控/一键召唤/下发指令/护航/打钱
 7. 窗口监视：解压后双击「窗口监视.exe」或「启动窗口监视.bat」，也可在界面点「启动窗口监视」
 
 多开：中控/序章助手需要勾选「注入桥接」后连接（桥接含多开、账号登录、一键召唤等）。
@@ -302,7 +315,12 @@ def publish_patcher() -> Path:
     return exe
 
 
-def build_exe(app_name: str = APP_NAME, dragon_loop_ui: bool = False, advanced: bool = False) -> Path:
+def build_exe(
+    app_name: str = APP_NAME,
+    dragon_loop_ui: bool = False,
+    advanced: bool = False,
+    self_use: bool = False,
+) -> Path:
     try:
         import PyInstaller  # noqa: F401
     except ImportError:
@@ -398,7 +416,12 @@ def build_exe(app_name: str = APP_NAME, dragon_loop_ui: bool = False, advanced: 
     if not exe.is_file():
         raise RuntimeError(f"未生成 {exe}")
 
-    _build_launcher_exe(out_dir)
+    _build_launcher_exe(
+        out_dir,
+        keep_private=self_use,
+        hide_baptism=not self_use and not advanced,
+        hide_summon=not self_use and not advanced,
+    )
     _build_window_monitor_exe(out_dir)
 
     patcher_dst = out_dir / "patcher"
@@ -439,9 +462,19 @@ def build_exe(app_name: str = APP_NAME, dragon_loop_ui: bool = False, advanced: 
         if tools_dst.is_dir():
             shutil.rmtree(tools_dst, ignore_errors=True)
         shutil.copytree(src, tools_dst)
-        if name == "seqchapter_test_ui":
+        if name == "seqchapter_test_ui" and not self_use:
             _disable_dojo_roster_for_foolproof(seal_dst)
             _disable_dojo_roster_for_foolproof(tools_dst)
+            _disable_halloween_drain_for_foolproof(seal_dst)
+            _disable_halloween_drain_for_foolproof(tools_dst)
+            _disable_private_scripts_for_foolproof(seal_dst)
+            _disable_private_scripts_for_foolproof(tools_dst)
+        if name == "seqchapter_test_ui" and not self_use:
+            _ensure_single_to_aoe_off(seal_dst)
+            _ensure_single_to_aoe_off(tools_dst)
+        if name == "seqchapter_test_ui" and not self_use and not advanced:
+            _hide_baptism_for_fusion(seal_dst)
+            _hide_baptism_for_fusion(tools_dst)
 
     # 超级AI 档位表 + 进战形象默认配置（运行时从游戏根/tools 或开发路径加载）
     tools_root = out_dir / "tools"
@@ -477,9 +510,11 @@ def build_exe(app_name: str = APP_NAME, dragon_loop_ui: bool = False, advanced: 
     (out_dir / BAT_NAME).write_text(_bat_content(app_name), encoding="utf-8")
     (out_dir / WINDOW_MONITOR_BAT).write_text(_window_monitor_bat(), encoding="utf-8")
     (out_dir / "使用说明.txt").write_text(
-        _readme_content(app_name, advanced=advanced), encoding="utf-8"
+        _readme_content(app_name, advanced=advanced, self_use=self_use), encoding="utf-8"
     )
-    if advanced:
+    if self_use:
+        (out_dir / "自用.flag").write_text("1\n", encoding="utf-8")
+    elif advanced:
         (out_dir / "高阶版.flag").write_text("1\n", encoding="utf-8")
     else:
         (out_dir / "融合版.flag").write_text("1\n", encoding="utf-8")
@@ -490,16 +525,30 @@ def build_exe(app_name: str = APP_NAME, dragon_loop_ui: bool = False, advanced: 
     return out_dir
 
 
-def _build_launcher_exe(out_dir: Path) -> None:
-    """用 PyInstaller 把序章中控打成独立 exe，放入傻瓜补丁包目录。
+def _build_launcher_exe(
+    out_dir: Path,
+    *,
+    keep_private: bool = False,
+    hide_baptism: bool = False,
+    hide_summon: bool = False,
+) -> None:
+    """用 PyInstaller 把序章中控-升级版打成独立 exe，放入傻瓜补丁包目录。
 
-    中控依赖「序章助手共享/assistant_common」和同目录 monitor_tab.py，通过 --paths 带上；
-    打出的目录为「中控\\中控.exe」，供傻瓜补丁 GUI「启动中控」按钮调用。
+    依赖「序章助手共享/assistant_common」、同目录 monitor_tab.py 与 money_farm_*.py，通过 --paths 带上；
+    打出的目录仍为「中控\\中控.exe」，供傻瓜补丁 GUI「启动中控」按钮调用。
     """
     if not LAUNCHER_ENTRY.is_file():
         raise FileNotFoundError(f"找不到中控入口: {LAUNCHER_ENTRY}")
     if not LAUNCHER_SHARED.is_dir():
         raise FileNotFoundError(f"找不到中控共享库: {LAUNCHER_SHARED}")
+    launcher_entry = (
+        LAUNCHER_ENTRY
+        if keep_private
+        else _launcher_entry_without_private_scripts(
+            hide_baptism=hide_baptism,
+            hide_summon=hide_summon,
+        )
+    )
 
     launcher_dist = DIST_DIR / "_launcher_dist"
     if launcher_dist.is_dir():
@@ -547,6 +596,18 @@ def _build_launcher_exe(out_dir: Path) -> None:
         "--hidden-import",
         "monitor_tab",
         "--hidden-import",
+        "assistant_common.escort_tab",
+        "--hidden-import",
+        "assistant_common.guild_cycle_tab",
+        "--hidden-import",
+        "money_farm_host",
+        "--hidden-import",
+        "money_farm_runner",
+        "--hidden-import",
+        "money_farm_state",
+        "--hidden-import",
+        "money_farm_progress",
+        "--hidden-import",
         "openpyxl",
         "--hidden-import",
         "openpyxl.styles",
@@ -585,7 +646,7 @@ def _build_launcher_exe(out_dir: Path) -> None:
         "PIL",
         "--exclude-module",
         "numpy",
-        str(LAUNCHER_ENTRY),
+        str(launcher_entry),
     ]
     _run(cmd)
     built_dir = launcher_dist / LAUNCHER_NAME
@@ -641,6 +702,84 @@ def _build_window_monitor_exe(out_dir: Path) -> None:
     print(f"[OK] 窗口监视.exe -> {root_exe}")
 
 
+_SINGLE_TO_AOE_ON = "private const bool EnableSingleToAoeFeature = true;"
+_SINGLE_TO_AOE_OFF = "private const bool EnableSingleToAoeFeature = false;"
+
+
+def _ensure_single_to_aoe_off(folder: Path) -> None:
+    """各版都不带圣骑士魔剑士。源码已是 false；若副本仍是 true，改成 false。"""
+    cs = folder / "SeqChapterTestUi.cs"
+    if not cs.is_file():
+        raise FileNotFoundError(f"缺少 {cs}")
+    text = cs.read_text(encoding="utf-8")
+    if text.count(_SINGLE_TO_AOE_ON) > 1:
+        raise RuntimeError("EnableSingleToAoeFeature = true 出现多次，拒绝打包")
+    if _SINGLE_TO_AOE_ON in text:
+        text = text.replace(_SINGLE_TO_AOE_ON, _SINGLE_TO_AOE_OFF, 1)
+        cs.write_text(text, encoding="utf-8")
+    if text.count(_SINGLE_TO_AOE_OFF) != 1 or _SINGLE_TO_AOE_ON in text:
+        raise RuntimeError(f"包内副本没有关掉圣骑士魔剑士: {cs}")
+    halloween = folder / "SeqChapterHalloween.cs"
+    if not halloween.is_file() or "EnableSingleToAoeFeature" not in halloween.read_text(encoding="utf-8"):
+        raise RuntimeError(f"万圣脚本没有接到 EnableSingleToAoeFeature: {halloween}")
+
+
+def _assert_single_to_aoe_pack(folder: Path, app_name: str) -> None:
+    """融合版、高阶版必须关掉且说明不写。自用版必须留着，说明写默认关闭。"""
+    self_use = app_name == SELF_USE_APP_NAME
+    copies = [
+        folder / "patcher" / "seqchapter_test_ui" / "SeqChapterTestUi.cs",
+        folder / "tools" / "seqchapter_test_ui" / "SeqChapterTestUi.cs",
+    ]
+    for cs in copies:
+        if not cs.is_file():
+            raise RuntimeError(f"发布目录缺少 {cs}")
+        text = cs.read_text(encoding="utf-8")
+        has_on = _SINGLE_TO_AOE_ON in text
+        has_off = _SINGLE_TO_AOE_OFF in text
+        if self_use:
+            if has_off or not has_on:
+                raise RuntimeError(f"{app_name} 没有留下圣骑士魔剑士: {cs}")
+        elif has_on or not has_off:
+            raise RuntimeError(f"{app_name} 仍提供圣骑士魔剑士: {cs}")
+        halloween = cs.parent / "SeqChapterHalloween.cs"
+        if "EnableSingleToAoeFeature" not in halloween.read_text(encoding="utf-8"):
+            raise RuntimeError(f"万圣活动没有接到开关: {halloween}")
+    readme = (folder / "使用说明.txt").read_text(encoding="utf-8")
+    mentions = "圣骑士魔剑士" in readme
+    if self_use:
+        if not mentions or "默认关闭" not in readme:
+            raise RuntimeError(f"{app_name} 使用说明要写明圣骑士魔剑士默认关闭")
+    elif mentions:
+        raise RuntimeError(f"{app_name} 使用说明仍写了圣骑士魔剑士")
+    print(f"[VERIFY] {app_name} 圣骑士魔剑士={'显示且默认关闭' if self_use else '关闭'}")
+
+
+def _assert_baptism_pack(folder: Path, app_name: str) -> None:
+    """融合版不带循环洗礼项链和洗礼预备。高阶版、自用版必须留着。"""
+    fusion = app_name == APP_NAME
+    copies = [
+        folder / "patcher" / "seqchapter_test_ui" / "SeqChapterTestUi.cs",
+        folder / "tools" / "seqchapter_test_ui" / "SeqChapterTestUi.cs",
+    ]
+    for cs in copies:
+        if not cs.is_file():
+            raise RuntimeError(f"发布目录缺少 {cs}")
+        text = cs.read_text(encoding="utf-8")
+        neck_off = "private const bool EnableBaptismNecklace = false;" in text
+        ready_off = "private const bool EnablePrivateBaptismReady = false;" in text
+        if fusion:
+            if not neck_off or not ready_off:
+                raise RuntimeError(f"{app_name} 仍带洗礼循环或洗礼预备: {cs}")
+        elif neck_off or ready_off:
+            raise RuntimeError(f"{app_name} 不应隐藏洗礼循环或洗礼预备: {cs}")
+        thanks_off = "private const bool EnableThanksLoop = false;" in text
+        if thanks_off:
+            raise RuntimeError(f"{app_name} 不应隐藏感恩循环: {cs}")
+    print(f"[VERIFY] {app_name} 洗礼循环和洗礼预备={'隐藏' if fusion else '保留'}")
+    print(f"[VERIFY] {app_name} 感恩循环=保留")
+
+
 def _disable_dojo_roster_for_foolproof(folder: Path) -> None:
     """傻瓜包不带百人怪物记录。只改包内副本，不动仓库源码。"""
     cs = folder / "DojoRosterRecord.cs"
@@ -653,6 +792,118 @@ def _disable_dojo_roster_for_foolproof(folder: Path) -> None:
         raise RuntimeError("DojoRosterRecord.cs 缺少 EnableDojoRosterRecord = true，无法从傻瓜包剔除")
     cs.write_text(text.replace(old, new, 1), encoding="utf-8")
     print(f"[OK] 傻瓜包已关闭百人记录 {cs}")
+
+
+def _disable_halloween_drain_for_foolproof(folder: Path) -> None:
+    """融合版、高阶版默认关闭万圣战栗抽蓝。只改包内副本，不动仓库源码。自用版不调用。"""
+    cs = folder / "SeqChapterHalloween.cs"
+    if not cs.is_file():
+        raise FileNotFoundError(f"傻瓜包缺少 {cs}")
+    text = cs.read_text(encoding="utf-8")
+    old = "private const bool EnableHalloweenDrainDefault = true;"
+    new = "private const bool EnableHalloweenDrainDefault = false;"
+    if old not in text:
+        raise RuntimeError("SeqChapterHalloween.cs 缺少 EnableHalloweenDrainDefault = true，无法改融合/高阶默认")
+    cs.write_text(text.replace(old, new, 1), encoding="utf-8")
+    print(f"[OK] 傻瓜包万圣战栗抽蓝默认关 {cs}")
+
+
+def _disable_private_scripts_for_foolproof(folder: Path) -> None:
+    """私有脚本不进傻瓜包。只改包内副本，不动仓库源码。"""
+    cs = folder / "SeqChapterTestUi.cs"
+    if not cs.is_file():
+        raise FileNotFoundError(f"傻瓜包缺少 {cs}")
+    text = cs.read_text(encoding="utf-8")
+    replacements = [
+        (
+            "private const bool EnablePrivateGem6Transfer = true;",
+            "private const bool EnablePrivateGem6Transfer = false;",
+        ),
+        (
+            "private const bool EnablePrivateGem7Transfer = true;",
+            "private const bool EnablePrivateGem7Transfer = false;",
+        ),
+        (
+            "private const bool EnablePrivateVillageWarp = true;",
+            "private const bool EnablePrivateVillageWarp = false;",
+        ),
+        (
+            "private const bool EnablePrivateKaramay = true;",
+            "private const bool EnablePrivateKaramay = false;",
+        ),
+        (
+            "private const bool EnablePrivateStowaway = true;",
+            "private const bool EnablePrivateStowaway = false;",
+        ),
+        (
+            "private const bool EnablePrivateNinjaJob = true;",
+            "private const bool EnablePrivateNinjaJob = false;",
+        ),
+        (
+            "private const bool EnablePrivateCrystalElement = true;",
+            "private const bool EnablePrivateCrystalElement = false;",
+        ),
+    ]
+    for old, new in replacements:
+        if old not in text:
+            raise RuntimeError(f"SeqChapterTestUi.cs 缺少 {old}，无法从傻瓜包剔除私有脚本")
+        text = text.replace(old, new, 1)
+    cs.write_text(text, encoding="utf-8")
+    print(f"[OK] 傻瓜包已关闭私有脚本 {cs}")
+
+
+def _hide_baptism_for_fusion(folder: Path) -> None:
+    """融合版不带循环洗礼项链和洗礼预备。高阶版、自用版不调用。"""
+    cs = folder / "SeqChapterTestUi.cs"
+    if not cs.is_file():
+        raise FileNotFoundError(f"融合版缺少 {cs}")
+    text = cs.read_text(encoding="utf-8")
+    replacements = [
+        (
+            "private const bool EnableBaptismNecklace = true;",
+            "private const bool EnableBaptismNecklace = false;",
+        ),
+        (
+            "private const bool EnablePrivateBaptismReady = true;",
+            "private const bool EnablePrivateBaptismReady = false;",
+        ),
+    ]
+    for old, new in replacements:
+        if old not in text:
+            raise RuntimeError(f"SeqChapterTestUi.cs 缺少 {old}，无法从融合版隐藏洗礼")
+        text = text.replace(old, new, 1)
+    cs.write_text(text, encoding="utf-8")
+    print(f"[OK] 融合版已隐藏洗礼循环和洗礼预备 {cs}")
+
+
+def _launcher_entry_without_private_scripts(
+    *,
+    hide_baptism: bool = False,
+    hide_summon: bool = False,
+) -> Path:
+    """打包用的中控副本：INCLUDE_PRIVATE_SCRIPTS 改为 False，私有指令不进 exe。"""
+    src = LAUNCHER_ENTRY.read_text(encoding="utf-8")
+    old = "INCLUDE_PRIVATE_SCRIPTS = True"
+    new = "INCLUDE_PRIVATE_SCRIPTS = False"
+    if old not in src:
+        raise RuntimeError("中控缺少 INCLUDE_PRIVATE_SCRIPTS = True，无法剔除私有脚本")
+    src = src.replace(old, new, 1)
+    if hide_baptism:
+        row = '            ("baptism_prep", "洗礼预备（慎用）", False),\n'
+        if row not in src:
+            raise RuntimeError("中控缺少洗礼预备指令，无法从融合版隐藏")
+        src = src.replace(row, "", 1)
+    if hide_summon:
+        old_summon = "INCLUDE_SUMMON_TAB = True"
+        new_summon = "INCLUDE_SUMMON_TAB = False"
+        if old_summon not in src:
+            raise RuntimeError("中控缺少 INCLUDE_SUMMON_TAB = True，无法从融合版隐藏一键召唤")
+        src = src.replace(old_summon, new_summon, 1)
+    staged = STAGING_DIR / "central_control_gui.py"
+    staged.parent.mkdir(parents=True, exist_ok=True)
+    staged.write_text(src, encoding="utf-8")
+    print(f"[OK] 傻瓜包中控已去掉私有脚本 {staged}")
+    return staged
 
 
 def zip_folder(folder: Path, zip_path: Path) -> None:
@@ -751,6 +1002,8 @@ def verify_pack(folder: Path, zip_path: Path, app_name: str = APP_NAME) -> None:
         raise RuntimeError("ZIP 缺关键文件:\n  - " + "\n  - ".join(zip_missing))
 
     py_size = (folder / "_internal" / py_dll).stat().st_size
+    _assert_single_to_aoe_pack(folder, app_name)
+    _assert_baptism_pack(folder, app_name)
     print(
         f"[VERIFY] 目录与 ZIP 均含 {py_dll}（{py_size:,} 字节）"
         "、引擎、ref_stubs 与外置 DLL 源码，可独立打补丁"
@@ -758,20 +1011,43 @@ def verify_pack(folder: Path, zip_path: Path, app_name: str = APP_NAME) -> None:
 
 
 def main() -> int:
+    self_use_only = "--self-use" in sys.argv
+    advanced_only = "--advanced" in sys.argv
+    if self_use_only and advanced_only:
+        print("不能同时指定 --self-use 和 --advanced")
+        return 2
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     print(f"=== 傻瓜补丁构建 {stamp} ===\n")
     RELEASE_DIR.mkdir(parents=True, exist_ok=True)
 
     print("[CLEAN] 清理同系列旧发布物…")
-    cleanup_series_old_releases(RELEASE_DIR, SERIES_CLEANUP_PREFIXES)
+    if self_use_only:
+        cleanup_prefixes = [SELF_USE_APP_NAME]
+    elif advanced_only:
+        cleanup_prefixes = [ADVANCED_APP_NAME]
+    else:
+        cleanup_prefixes = SERIES_CLEANUP_PREFIXES
+    cleanup_series_old_releases(RELEASE_DIR, cleanup_prefixes)
 
     publish_patcher()
     # 融合版 + 高阶版。带龙族.zip 不再构建；清理前缀仍含旧「带龙族」以便发布目录不堆积。
-    variants = [(APP_NAME, False, False), (ADVANCED_APP_NAME, False, True)]
+    # --self-use 只打自用版：私有脚本、百人记录都留着，不删融合版/高阶版。
+    # --advanced 只打高阶版，不删融合版。
+    if self_use_only:
+        variants = [(SELF_USE_APP_NAME, False, True, True)]
+    elif advanced_only:
+        variants = [(ADVANCED_APP_NAME, False, True, False)]
+    else:
+        variants = [(APP_NAME, False, False, False), (ADVANCED_APP_NAME, False, True, False)]
     zipped: list[Path] = []
-    for app_name, dragon_loop_ui, advanced in variants:
+    for app_name, dragon_loop_ui, advanced, self_use in variants:
         print(f"\n--- 构建 {app_name} ---")
-        out_dir = build_exe(app_name, dragon_loop_ui=dragon_loop_ui, advanced=advanced)
+        out_dir = build_exe(
+            app_name,
+            dragon_loop_ui=dragon_loop_ui,
+            advanced=advanced,
+            self_use=self_use,
+        )
         zip_path = RELEASE_DIR / f"{app_name}_{stamp}.zip"
         zip_folder(out_dir, zip_path)
         verify_pack(out_dir, zip_path, app_name)

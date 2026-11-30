@@ -8,14 +8,15 @@ using System.Text;
 /// <summary>
 /// 普通百人（9201 且地图名不含「噩梦」）开战记录。
 /// 同层怪物组只留最新一场；怪物血蓝按 ID 维护最低/最高。
+/// 同一个开关也负责 AI 学习（百人战斗才记，含噩梦）。
 /// <c>EnableDojoRosterRecord</c> 本机为 true；发傻瓜包时由 publish_foolproof 改成 false。
 /// </summary>
 public static partial class SeqChapterTestUi
 {
     /// <summary>false=傻瓜包不编译进可用路径（设置不显示、不记）。本机保持 true。</summary>
     private const bool EnableDojoRosterRecord = true;
-    /// <summary>设置页开关，默认开。仅本机 const 为 true 时生效。</summary>
-    private static bool _dojoRosterOn = true;
+    /// <summary>设置页开关，默认关。百人怪物组已经记完。仅本机 const 为 true 时生效。</summary>
+    private static bool _dojoRosterOn = false;
 
     private const int DojoRosterMapId = 9201;
     private const int DojoRosterProbeMs = 1000;
@@ -769,5 +770,321 @@ public static partial class SeqChapterTestUi
         }
 
         return sb.ToString();
+    }
+
+    /// <summary>本场已锁定的百人层。普通百人和噩梦百人怪物组一致，都对这张表。</summary>
+    private static int _dojoMatchBattle = int.MinValue;
+    private static int _dojoMatchLayer;
+    private static string _dojoMatchHow = "";
+
+    private static bool IsNightmareDojoName(string floorName)
+    {
+        if (string.IsNullOrEmpty(floorName))
+        {
+            return false;
+        }
+
+        return floorName.IndexOf("噩梦", StringComparison.Ordinal) >= 0
+               || floorName.IndexOf("恶梦", StringComparison.Ordinal) >= 0;
+    }
+
+    /// <summary>从「第9关」「第九道场」取出中间的数字。</summary>
+    private static bool TryParseDojoIndexedCount(string floorName, string tail, out int n)
+    {
+        n = 0;
+        if (string.IsNullOrEmpty(floorName) || string.IsNullOrEmpty(tail))
+        {
+            return false;
+        }
+
+        var idx = floorName.IndexOf('第');
+        var idx2 = floorName.IndexOf(tail, StringComparison.Ordinal);
+        if (idx < 0 || idx2 <= idx)
+        {
+            return false;
+        }
+
+        var numPart = floorName.Substring(idx + 1, idx2 - idx - 1).Trim();
+        if (int.TryParse(numPart, out n) && n > 0)
+        {
+            return true;
+        }
+
+        n = ParseChineseDigits(numPart);
+        return n > 0;
+    }
+
+    private static bool IsOnDojoBattleMap()
+    {
+        int floor;
+        string floorName;
+        int mapResId;
+        return TryGetCurrentMapInfo(out floor, out floorName, out mapResId)
+               && floor == DojoBattleFloor;
+    }
+
+    private static void ClearDojoMatchLock()
+    {
+        _dojoMatchBattle = int.MinValue;
+        _dojoMatchLayer = 0;
+        _dojoMatchHow = "";
+    }
+
+    private static bool TryGetLockedDojoLayer(out int layer, out string how)
+    {
+        layer = 0;
+        how = "";
+        var battleIndex = Convert.ToInt32(GetStaticMember("BattleDataHolder", "BattleIndex") ?? -1);
+        if (_dojoMatchLayer <= 0 || _dojoMatchBattle != battleIndex)
+        {
+            return false;
+        }
+
+        layer = _dojoMatchLayer;
+        how = _dojoMatchHow ?? "";
+        return true;
+    }
+
+    /// <summary>
+    /// 开战敌人齐了就对名册锁层，本场不再改。
+    /// 先按名字+等级完全一致；没有再取「记录是当场怪物的子集」里只数最多的一层（少录了几只）。
+    /// 普通百人在 1–100 层里对。噩梦第 N 关是十连，只在第 (N-1)*10+1 到 N*10 层里对，对上才算。
+    /// </summary>
+    private static void TryLockDojoMatch(int battleIndex)
+    {
+        if (!IsOnDojoBattleMap())
+        {
+            ClearDojoMatchLock();
+            return;
+        }
+
+        if (_dojoMatchBattle == battleIndex && _dojoMatchLayer > 0)
+        {
+            return;
+        }
+
+        if (_dojoMatchBattle != battleIndex)
+        {
+            _dojoMatchBattle = battleIndex;
+            _dojoMatchLayer = 0;
+            _dojoMatchHow = "";
+        }
+
+        int minLayer = 0;
+        int maxLayer = 0;
+        var stageLabel = "";
+        int floor;
+        string floorName;
+        int mapResId;
+        if (TryGetCurrentMapInfo(out floor, out floorName, out mapResId)
+            && IsNightmareDojoName(floorName))
+        {
+            int stage;
+            if (!TryParseDojoIndexedCount(floorName, "关", out stage))
+            {
+                return;
+            }
+
+            minLayer = (stage - 1) * 10 + 1;
+            maxLayer = stage * 10;
+            if (minLayer > 100)
+            {
+                return;
+            }
+
+            if (maxLayer > 100)
+            {
+                maxLayer = 100;
+            }
+
+            stageLabel = "噩梦第" + stage + "关 ";
+        }
+
+        EnsureDojoRosterLoaded();
+        if (_dojoRosterFloors.Count == 0)
+        {
+            return;
+        }
+
+        List<DojoRosterUnit> live;
+        string wait;
+        if (!TryCollectDojoRosterUnits(out live, out wait))
+        {
+            return;
+        }
+
+        int layer;
+        string how;
+        if (!TryMatchDojoLayer(live, minLayer, maxLayer, out layer, out how))
+        {
+            return;
+        }
+
+        _dojoMatchBattle = battleIndex;
+        _dojoMatchLayer = layer;
+        _dojoMatchHow = stageLabel + how;
+        WriteLog("dojo-match 锁定第" + layer + "层 " + _dojoMatchHow
+                 + " battle=" + battleIndex + " units=" + live.Count);
+        try
+        {
+            RefreshSuperAiHintTitle();
+        }
+        catch
+        {
+            // ignore
+        }
+    }
+
+    /// <summary>minLayer/maxLayer 都大于 0 时只在这段层数里对；否则对全部已录层。</summary>
+    private static bool TryMatchDojoLayer(List<DojoRosterUnit> live, int minLayer, int maxLayer, out int layer, out string how)
+    {
+        layer = 0;
+        how = "";
+        var liveCnt = CountDojoMatchUnits(live);
+        if (liveCnt.Count == 0)
+        {
+            return false;
+        }
+
+        var limited = minLayer > 0 && maxLayer >= minLayer;
+        var exactLayer = 0;
+        var exactHits = 0;
+        var bestFuzzy = 0;
+        var fuzzyLayer = 0;
+        var fuzzyHits = 0;
+        foreach (var kv in _dojoRosterFloors)
+        {
+            if (limited && (kv.Key < minLayer || kv.Key > maxLayer))
+            {
+                continue;
+            }
+
+            var floor = kv.Value;
+            if (floor == null || floor.Units == null || floor.Units.Count == 0)
+            {
+                continue;
+            }
+
+            var rec = CountDojoMatchUnits(floor.Units);
+            if (rec.Count == 0)
+            {
+                continue;
+            }
+
+            if (SameDojoMatchCount(rec, liveCnt))
+            {
+                exactHits++;
+                exactLayer = kv.Key;
+                continue;
+            }
+
+            if (!DojoMatchCovers(liveCnt, rec))
+            {
+                continue;
+            }
+
+            var n = SumDojoMatchCount(rec);
+            if (n > bestFuzzy)
+            {
+                bestFuzzy = n;
+                fuzzyLayer = kv.Key;
+                fuzzyHits = 1;
+            }
+            else if (n == bestFuzzy)
+            {
+                fuzzyHits++;
+            }
+        }
+
+        if (exactHits == 1)
+        {
+            layer = exactLayer;
+            how = "精确";
+            return true;
+        }
+
+        if (exactHits > 1)
+        {
+            return false;
+        }
+
+        if (fuzzyHits == 1 && bestFuzzy > 0)
+        {
+            layer = fuzzyLayer;
+            how = "模糊";
+            return true;
+        }
+
+        return false;
+    }
+
+    private static Dictionary<string, int> CountDojoMatchUnits(List<DojoRosterUnit> units)
+    {
+        var map = new Dictionary<string, int>(StringComparer.Ordinal);
+        if (units == null)
+        {
+            return map;
+        }
+
+        for (var i = 0; i < units.Count; i++)
+        {
+            var name = units[i].Name ?? "";
+            if (name.Length == 0 || units[i].Level <= 0)
+            {
+                continue;
+            }
+
+            var key = name + "\n" + units[i].Level.ToString();
+            int n;
+            map.TryGetValue(key, out n);
+            map[key] = n + 1;
+        }
+
+        return map;
+    }
+
+    private static bool SameDojoMatchCount(Dictionary<string, int> a, Dictionary<string, int> b)
+    {
+        if (a.Count != b.Count)
+        {
+            return false;
+        }
+
+        foreach (var kv in a)
+        {
+            int n;
+            if (!b.TryGetValue(kv.Key, out n) || n != kv.Value)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>live 里每种怪物的只数不少于记录。记录少了几只时，记录是当场的子集。</summary>
+    private static bool DojoMatchCovers(Dictionary<string, int> live, Dictionary<string, int> recorded)
+    {
+        foreach (var kv in recorded)
+        {
+            int n;
+            if (!live.TryGetValue(kv.Key, out n) || n < kv.Value)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static int SumDojoMatchCount(Dictionary<string, int> map)
+    {
+        var n = 0;
+        foreach (var kv in map)
+        {
+            n += kv.Value;
+        }
+
+        return n;
     }
 }

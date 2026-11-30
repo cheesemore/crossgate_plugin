@@ -8,6 +8,7 @@ alwaysApply: true
 用户已约定：
 
 1. **不要**为 `repatch` / `update` / `publish-*` / dll-only 去探测或等待 `cg37` 是否关闭。
-2. 用户要求打补丁或更新时，**直接执行**对应 `workflow.py` 命令。
-3. 游戏开着会不会写失败，由用户自己区分与处理；Agent 不必先问、不必先查进程。
-4. 仍遵守 `do-not-kill-cross-clients`：未经明确允许，不得杀/关客户端。
+2. 客户端行为改完（助手面板、护航、AI 战斗等会进默认组合的源码），**当场**在 cross 根执行 `python tools/workflow.py repatch`。不必再等用户说「打补丁 / 打」。
+3. 只诊断、只改文档、用户说先别打，或这次没有可进游戏的源码改动：不打。
+4. 游戏开着会不会写失败，由用户自己区分与处理；Agent 不必先问、不必先查进程。
+5. 仍遵守 `do-not-kill-cross-clients`：未经明确允许，不得杀/关客户端。产物只落 cross，不写 crosscopy，不打桥接目录。

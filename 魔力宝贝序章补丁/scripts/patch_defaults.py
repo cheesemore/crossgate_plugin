@@ -3,7 +3,7 @@
 """GUI / 简单补丁 / 傻瓜补丁共用的默认组合选项。"""
 
 # 助手面板（百科入口）+ 抓宠/烧卡 DLL 面板模式：玩法开关在面板里切
-# 本地默认组合：地图 Sprint 8 速开；战斗倍速 / 技能特效 / 心跳回传仍关。
+# 本地默认组合：地图 Sprint 不打；战斗倍速 / 技能特效 / 心跳回传仍关。
 #   技能特效加速归属「战斗倍速」：勾选 vip 时由 apply_combo 自动带上（默认 3x）。
 #   战斗倍速补丁默认连带掐断倍速检测上报（CheckTimeScaleWarning /
 #   SendTimeScaleWarning 打成空方法）。傻瓜包仍默认不打加速（见 FOOLPROOF_*）。
@@ -29,7 +29,7 @@ DEFAULT_COMBO_KWARGS = {
     "auto_sell_external": False,
     "customer_gm": True,
     "customer_gm_mode": "autoskill",
-    "map_sprint": True,  # 本地默认打 8 速（官方 RUN 6 → 8）
+    "map_sprint": False,  # 本地默认不打移动加速（官方 RUN 6）
     "map_sprint_scale": 8,
     "battle_longpress": True,
     "level_one_include_all": True,
@@ -43,14 +43,14 @@ DEFAULT_COMBO_KWARGS = {
     "dragon_loop_ui": False,  # 龙族循环按钮已卸；flag 逻辑保留备用
     "daily_claim": True,
     "newbie_gift_code": True,
-    "boss_key_fps": True,  # 切后台 / 老板键隐藏 → 30 FPS
+    "boss_key_fps": False,  # 本机不打：切后台/老板键不再主动降到 30FPS。傻瓜包仍默认开
     "wiki_fps": False,
     "wiki_test_ui": True,  # 百科 → 助手面板（含七夕 #119 临时护航特例，等用户下令再移除）
     "battle_appear": False,  # 进战形象钩子：总是部署（游戏内可开），勾选=打补丁后默认开启形象
     "kill_timescale_report": True,  # 默认拦截倍速/跳过动画上报（Check/SendTimeScaleWarning + TryReportBattleAnimSkip）
     "skip_battle_anim_default": True,  # 本地打补丁：助手「跳过动画」默认开
-    "single_to_aoe_default": True,  # 本地打补丁：圣骑士魔剑士默认开
-    "single_to_aoe_ui": True,  # 本地打补丁：战斗页显示该按钮
+    "single_to_aoe_default": False,  # 本机：按钮显示，默认关，面板里手动开
+    "single_to_aoe_ui": True,
     "pet_recycle_capture_allow": False,  # 捕捉金卡可回收：默认关（需显式勾选）
     "inject_bridge": True,  # 注入精简多开桥接（登录/拉多控/一键召唤，供新序章多开器直接驱动；默认开启）
     "from_orig": True,
@@ -63,7 +63,7 @@ DEFAULT_COMBO_KWARGS = {
 # 加速默认关闭（2026-08 起）：战斗倍速补丁默认连带掐断倍速检测上报
 #   （CheckTimeScaleWarning / SendTimeScaleWarning 空方法），默认不打。
 #   GUI 勾选「战斗加速」时才置 vip=True + vip_echo=1.5。
-# 傻瓜包默认打两版：融合版不显示「圣骑士魔剑士」；高阶版显示且默认开。
+# 傻瓜包默认打两版。融合版、高阶版不写圣骑士魔剑士标记。自用版在 foolproof_apply 里显示按钮、默认关。
 FOOLPROOF_COMBO_KWARGS = {
     **DEFAULT_COMBO_KWARGS,
     "battle_nine_action": False,
@@ -80,8 +80,8 @@ FOOLPROOF_COMBO_KWARGS = {
     "map_sprint": False,  # 移动加速默认关
     "dragon_loop_ui": False,  # 融合版不显示龙族循环按钮
     "skip_battle_anim_default": False,  # 傻瓜包：跳过动画默认关（面板内手动开）
-    "single_to_aoe_default": False,  # 融合版：不开启
-    "single_to_aoe_ui": False,  # 融合版：战斗页不显示按钮
+    "single_to_aoe_default": False,  # 融合版、高阶版：不开启
+    "single_to_aoe_ui": False,  # 融合版、高阶版：不显示按钮
     "pet_recycle_capture_allow": False,  # 傻瓜包不打捕捉金卡回收
 }
 
@@ -150,7 +150,7 @@ LAUNCH_INJECT_PRESET = {
     "auto_catch_external": True,
     "customer_gm": True,
     "customer_gm_mode": "autoskill",
-    "map_sprint": True,  # 与本地默认一致：Sprint 8 速
+    "map_sprint": False,  # 与本地默认一致：不打移动加速
     "map_sprint_scale": 8,
     "battle_longpress": True,
     "level_one_include_all": True,

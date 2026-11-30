@@ -97,8 +97,13 @@ def cmd_repatch(_: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_publish_foolproof(_: argparse.Namespace) -> int:
-    return _run([sys.executable, str(SCRIPTS / "publish_foolproof.py")], cwd=SCRIPTS.parent)
+def cmd_publish_foolproof(args: argparse.Namespace) -> int:
+    cmd = [sys.executable, str(SCRIPTS / "publish_foolproof.py")]
+    if getattr(args, "self_use", False):
+        cmd.append("--self-use")
+    if getattr(args, "advanced", False):
+        cmd.append("--advanced")
+    return _run(cmd, cwd=SCRIPTS.parent)
 
 
 def cmd_publish_all(_: argparse.Namespace) -> int:
@@ -117,7 +122,9 @@ def main(argv: list[str] | None = None) -> int:
     p_up.add_argument("--force", action="store_true")
 
     sub.add_parser("repatch", help="默认组合重打 cross")
-    sub.add_parser("publish-foolproof", help="发布傻瓜补丁融合版和高阶版")
+    p_fp = sub.add_parser("publish-foolproof", help="发布傻瓜补丁融合版和高阶版")
+    p_fp.add_argument("--self-use", action="store_true", help="只发自用版：私有脚本和全功能默认都保留")
+    p_fp.add_argument("--advanced", action="store_true", help="只发高阶版，不重打融合版")
     sub.add_parser("publish-all", help="按 publish_packs.json 发布")
 
     args = p.parse_args(argv)

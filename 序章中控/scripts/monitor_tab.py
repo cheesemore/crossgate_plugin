@@ -92,11 +92,23 @@ def _captain_name(overview: str) -> str:
         return ""
     lines = overview.splitlines()
     for i, line in enumerate(lines):
-        if line.strip() == "【队长】" and i + 1 < len(lines):
-            nxt = lines[i + 1]
-            if nxt.startswith("名称:"):
-                name = nxt.split(":", 1)[-1].strip()
-                return "" if name in ("(无)",) else name
+        if line.strip() != "【队长】":
+            continue
+        name = ""
+        level = ""
+        for nxt in lines[i + 1:]:
+            stripped = nxt.strip()
+            if not stripped or stripped.startswith("【"):
+                break
+            if stripped.startswith("名称:"):
+                name = stripped.split(":", 1)[-1].strip()
+                if name in ("(无)",):
+                    name = ""
+            elif stripped.startswith("等级:"):
+                level = stripped.split(":", 1)[-1].strip()
+        if name and level.isdigit() and int(level) > 0:
+            return f"{name} LV.{level}"
+        return name
     return ""
 
 
@@ -291,7 +303,7 @@ class MonitorTab:
         self.tree.heading("mode", text="模式")
         self.tree.heading("flag", text="状态")
         self.tree.column("pid", width=70, anchor=tk.W)
-        self.tree.column("name", width=120, anchor=tk.W)
+        self.tree.column("name", width=168, anchor=tk.W)
         self.tree.column("helper", width=70, anchor=tk.W)
         self.tree.column("mode", width=90, anchor=tk.W)
         self.tree.column("flag", width=220, anchor=tk.W)
@@ -376,8 +388,7 @@ class MonitorTab:
         self._run_boss_key("boss_key", "老板键", all_windows=False)
 
     def _boss_key_restore(self) -> None:
-        # 批量：监视列表里所有窗口，不用选中
-        self._run_boss_key("boss_key_restore", "恢复", all_windows=True)
+        self._run_boss_key("boss_key_restore", "恢复", all_windows=False)
 
     def _all_monitor_ids(self) -> list[str]:
         """监视树当前列出的全部窗口（去重保序）。"""

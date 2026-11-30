@@ -14,7 +14,7 @@ alwaysApply: true
 1. 战斗中检测 `BattleDataHolder.forceQuitBattle`（战败 / 踢出 / 逃跑类）。
 2. 出战边沿若见过 forceQuit：默认 `PauseEscort(原因, true)`，**暂停脚本、保留队列**，等玩家处理后点「继续护航」。
 3. **魔物遗迹循环**是用户指定的例外：战败直接 `StopRelicLoop`，不保留续跑。
-4. 参考实现：`SeqChapterTestUi.TickEscortBattleExitTeamGuard` + `_baptismSawForceQuit`（旧护航暂停）；魔物遗迹看 `TickRelicLoop`。
+4. 参考实现：`SeqChapterTestUi.TickEscortBattleExitTeamGuard` + `_baptismSawForceQuit`（旧护航暂停）；魔物遗迹看 `TickRelicLoop`。万圣任务已下架，护航页不要再放万圣按钮。重阳脚本还在，`TickChongyangDefeatWatch`：战败 `PauseChongyangOnDefeat`。重阳 Boss（名字含「山魈王」）打完后先等 2 秒，再查队长背包有没有「重阳信物」。没有算失败并暂停；有则算胜利，脚本继续。不要把重阳或万圣按钮加回护航页。
 5. Tip 需写明是战败暂停或战败停止，勿静默停死。
 
 ## 不要

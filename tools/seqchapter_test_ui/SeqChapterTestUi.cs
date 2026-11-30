@@ -19,6 +19,8 @@ public static partial class SeqChapterTestUi
     public const string LogFileName = "SeqChapterTestUi.log";
     /// <summary>官方单回合 180s 超时（即将断线）单独记一笔，不跟主日志混在一起。</summary>
     public const string RoundTimeoutLogFileName = "SeqChapterTestUi.round_timeout.log";
+    /// <summary>AI学习跟「记录百人怪物组」走，写独立日志，不进主日志。</summary>
+    public const string AiLearnLogFileName = "SeqChapterAiLearn.log";
 
     /// <summary>
     /// PVP 允许自动战斗。关=原版拦截；开=点自动不再提示，并压住回合开始强制关自动。
@@ -61,7 +63,9 @@ public static partial class SeqChapterTestUi
     private const int EscortBattleFoodPot = 0;
     private const int EscortBattleFoodNoodle = 1;
     private static int _escortBattleFoodMode = EscortBattleFoodPot;
-    /// <summary>吃锅子：魔&lt;10000 用 15211×100；吃法面：魔&lt;3000 用 15203×60。</summary>
+    /// <summary>吃锅子：魔&lt;10000 先用 15210×100，不够再用 15211×100；吃法面：魔&lt;3000 用 15203×60。</summary>
+    private const int EscortBattleMpPotId = 15211;
+    private const int EscortBattleMpRiceId = 15210;
     private static int EscortBattleMpLow
     {
         get { return _escortBattleFoodMode == EscortBattleFoodNoodle ? 3000 : 10000; }
@@ -69,7 +73,7 @@ public static partial class SeqChapterTestUi
 
     private static int EscortBattleMpItemId
     {
-        get { return _escortBattleFoodMode == EscortBattleFoodNoodle ? 15203 : 15211; }
+        get { return _escortBattleFoodMode == EscortBattleFoodNoodle ? 15203 : EscortBattleMpPotId; }
     }
 
     private static int EscortBattleMpUseNum
@@ -85,6 +89,7 @@ public static partial class SeqChapterTestUi
     private const int EscortRefillHp = 1;
 
     private const int EscortBattleExtractEvery = 30;
+    private const int EscortBattleComposeEvery = 100;
     /// <summary>退战后再等这么久才读魔池/开仓，避免 uid 空窗和 mpPond=0 误补。</summary>
     private const long EscortBattleExitSettleMs = 800;
     /// <summary>魔池仍为 0 时再多等一会儿（战后缓存常先是 0）。</summary>
@@ -94,12 +99,14 @@ public static partial class SeqChapterTestUi
 
     private static readonly object LogLock = new object();
     private static readonly object RoundTimeoutLogLock = new object();
+    private static readonly object AiLearnLogLock = new object();
     /// <summary>主日志超过这个大小就清空，避免 SeqChapterTestUi.log 涨到上百 MB 拖慢排查。</summary>
     private const long MaxLogBytes = 16L * 1024 * 1024;
     private static readonly Dictionary<string, long> MoshiBuffReqMs =
         new Dictionary<string, long>(StringComparer.Ordinal);
     private static string _logPath;
     private static string _roundTimeoutLogPath;
+    private static string _aiLearnLogPath;
     private static bool _bootLogged;
     private static bool _visible;
     /// <summary>面板收缩到右上角小按钮。</summary>
@@ -294,6 +301,8 @@ public static partial class SeqChapterTestUi
     private static object _banshanTestStatusText;
 
     // ----- 自动打挑战：只打水晶之地。难度 1–6 对应 50/60/70/80/90/100 级，默认 2（60 级）。-----
+    /// <summary>慎用。傻瓜包也保留。</summary>
+    private const bool EnablePrivateCrystalChallenge = true;
     /// <summary>FramCrystalLevelConfig：DungeonId 101 = 水晶之地，Id 与难度相同（2 = 60 级）。</summary>
     private const int CrystalChallengeDungeonId = 101;
     private const int CrystalChallengeDefaultDifficulty = 2;
@@ -354,7 +363,7 @@ public static partial class SeqChapterTestUi
     private static int _crystalStorePut;
     private static int _crystalStoreSkip;
 
-    // ----- 百人道场脚本（脚本页）：不在道场则回城点6→切1154→开面板 → 进场循环；战败到1154暂停 -----
+    // ----- 百人道场脚本（脚本页）：打开挑战，等 1 秒，打开百人面板，再发进入协议。战败退出后同样重开，不再进楼找 NPC -----
     /// <summary>false=不进傻瓜包入口（逻辑保留）；要发百人时改 true 再 publish / dll-only。</summary>
     private const bool EnableDojoRunScript = true;
     private const int DojoRunIdle = 0;
@@ -404,6 +413,7 @@ public static partial class SeqChapterTestUi
     private const long DojoNavRetryMs = 2500;
     private const long DojoLookRetryMs = 1500;
     private const long DojoEnterRetryMs = 2000;
+    private const long DojoUiPauseMs = 1000;
     private const long DojoReturnWaitMs = 8000;
     private const long DojoExitWaitMs = 10000;
     private const float DojoHpHealRatio = 0.50f;
@@ -416,6 +426,8 @@ public static partial class SeqChapterTestUi
     private static long _dojoRunLastLookMs;
     private static long _dojoRunLastEnterMs;
     private static long _dojoRunWarpWaitSinceMs;
+    private static int _dojoRunUiStep;
+    private static long _dojoRunUiStepMs;
     private static long _dojoRunReturnSinceMs;
     private static long _dojoRunExitSinceMs;
     private static bool _dojoRunTalkPicked;
@@ -437,14 +449,14 @@ public static partial class SeqChapterTestUi
     private static object _dojoRunTargetLayerInput;
     /// <summary>已从磁盘套用过层数的登录手机号。不缓存各账号内容，只用来避免每帧把输入框打回去。</summary>
     private static string _dojoLayerLoadedPhone = "";
-    /// <summary>开：百人/噩梦每轮开始前，把本机每个角色的最高级宠设为出战。已是则跳过。</summary>
-    private static bool _dojoAutoHighestBattlePet;
+    private static long _dojoLayerProbeAt;
+    /// <summary>出战。百人、噩梦百人每轮开始前把最高级宠设成这个状态。</summary>
     private const int DojoPetStatusBattle = 2;
     private static string _dojoRunNote = "";
     private static int _dojoRunReturnTries;
     private static int _dojoRunExitTries;
 
-    // ----- 噩梦百人：每轮先法兰治疗 → 回城点6 → 进1154对话 → 挑战第 N 组（默认 2）→ 十连；打完重头，战败停 -----
+    // ----- 噩梦百人：直接打开挑战，等 1 秒，打开百人面板，再发进入协议（困难层）→ 十连；打完重头。难度>2 十连结束强制退出治疗，治完再查出战宠。战败停 -----
     private const int DojoHellDefaultFloor = 2;
     private const long DojoHellGapMs = 3000;
     private const int HellIdle = 0;
@@ -466,7 +478,7 @@ public static partial class SeqChapterTestUi
     private const int HellWaitFlora = 16;
     private static bool _dojoHellActive;
 
-    // ----- 大乱斗自动报名：须在地图1000、5人队、队长≥85级。回城点6→1154，再找管理员报名。报名成功会进 33221 -----
+    // ----- 大乱斗自动报名：须在地图1000、5人队、队长≥85级。回城点6→1154，再找乱斗场的格雷斯(44,30)报名。报名成功会进 33221 -----
     private const int BrawlIdle = 0;
     private const int BrawlReturn = 1;
     private const int BrawlWaitReturn = 2;
@@ -477,11 +489,11 @@ public static partial class SeqChapterTestUi
     private const int BrawlSignup = 7;
     private const int BrawlConfirm = 8;
     private const int BrawlWaitResult = 9;
-    private const int BrawlStandX = 39;
-    private const int BrawlStandY = 35;
-    private const int BrawlNpcX = 40;
-    private const int BrawlNpcY = 35;
-    private const string BrawlNpcName = "大乱斗管理员";
+    private const int BrawlStandX = 43;
+    private const int BrawlStandY = 30;
+    private const int BrawlNpcX = 44;
+    private const int BrawlNpcY = 30;
+    private const string BrawlNpcName = "乱斗场的格雷斯";
     private const int BrawlStartFloor = 1000;
     /// <summary>报名成功后进入的大乱斗地图。</summary>
     private const int BrawlMapFloor = 33221;
@@ -529,6 +541,8 @@ public static partial class SeqChapterTestUi
     private static long _dojoHellLastLookMs;
     private static long _dojoHellLastEnterMs;
     private static long _dojoHellWarpWaitSinceMs;
+    private static int _dojoHellUiStep;
+    private static long _dojoHellUiStepMs;
     private static long _dojoHellReturnSinceMs;
     private static long _dojoHellExitSinceMs;
     private static long _dojoHellGapSinceMs;
@@ -541,6 +555,8 @@ public static partial class SeqChapterTestUi
     private static bool _dojoHellSawForceQuit;
     private static int _dojoHellReturnTries;
     private static int _dojoHellExitTries;
+    /// <summary>难度&gt;2：退出道场后去法兰治疗，而不是直接再开挑战。</summary>
+    private static bool _dojoHellHealAfterExit;
     private static int _dojoHellRound;
     private static int _dojoHellBattleCount;
     private static int _dojoHellRemain;
@@ -808,7 +824,7 @@ public static partial class SeqChapterTestUi
 
     // ----- 窗口标题统一协调（各功能 DLL 后缀合并） -----
     private static long _lastTitleRefreshMs;
-    private const long TitleRefreshIntervalMs = 2000;
+    private const long TitleRefreshIntervalMs = 1000;
     private static string _lastTitle = "";
 
     // ----- 进战宠物形象（轻量配置；预览在游戏外 Python） -----
@@ -858,12 +874,17 @@ public static partial class SeqChapterTestUi
     private static bool _escortBattleHpOn;
     /// <summary>当前补池：0=魔池，1=血池。</summary>
     private static int _escortBattleRefillKind = EscortRefillMp;
+    /// <summary>吃锅子时本轮实际使用的道具。先 15210，不够才改成 15211。</summary>
+    private static int _escortBattleMpPickId;
     private static bool _escortBattlePendingMp;
     private static bool _escortBattlePendingHp;
     private static long _escortBattleTitleRefreshMs;
     private static bool _escortBattleExtractOn;
     private static int _escortBattleFightCount;
+    private static bool _escortBattleComposeOn;
+    private static int _escortBattleComposeCount;
     private static bool _escortBattleExtractAfterRefill;
+    private static bool _escortBattleComposeAfterRefill;
     /// <summary>退战瞬间 uid/魔池可能还没刷出来，记时间再处理。</summary>
     private static long _escortBattleExitAtMs;
     private static bool _escortBattleWhTabDone;
@@ -933,6 +954,12 @@ public static partial class SeqChapterTestUi
     private const int EscortTeamMinMembers = 5;
     /// <summary>战斗页：PVE 清表现队列。默认看 seqchapter_skip_battle_anim.flag；大乱斗/PVP 强制关。</summary>
     private static bool _skipBattleAnim = false;
+    /// <summary>
+    /// 本机和自用版为 true，战斗页可显示。融合版、高阶版打包时改为 false。
+    /// 要同时有 seqchapter_single_to_aoe_ui.flag 才画出按钮。
+    /// 没有 seqchapter_single_to_aoe.flag 时默认关，需要手动打开。关掉时不改单体包。
+    /// </summary>
+    private const bool EnableSingleToAoeFeature = true;
     /// <summary>战斗页：白名单单体改 SIDE。默认看 seqchapter_single_to_aoe.flag；大乱斗/PVP 强制关。</summary>
     private static bool _singleToAoeEnabled = false;
     /// <summary>本场 PVP 已 Tip 过强制关闭，避免刷屏。</summary>
@@ -983,7 +1010,7 @@ public static partial class SeqChapterTestUi
     /// <summary>
     /// flush+Stop 会立刻 OnCompleted→NextRound。若 CHAR 已在队里，石化号 RefreshOtherBattleUI 会马上发 N，
     /// 服务端还没收齐上一拍就丢指令，之后不再下 ACTION。先把 CHAR 拿开，等 PLAYER 入队；
-    /// 首号 PLAYER_MENU_NON 再至少等 SkipAnimMenuNonHoldMs（对齐官方首号 AutoFight 3 秒），
+    /// 首号 PLAYER_MENU_NON 或本回合被偷袭（ENEMY_SURPRISAL）再至少等 SkipAnimMenuNonHoldMs（对齐官方首号 AutoFight 3 秒），
     /// 并与面板「首回合/每回合额外延迟」取较大（首回合=本场第一次 ACTION 后门闸，每回合=之后）。
     /// 禁止在进战选指令阶段单独 hold CHAR（曾导致 AllEnd 后孤儿 statusQ 空读秒）。
     /// </summary>
@@ -1020,6 +1047,7 @@ public static partial class SeqChapterTestUi
     /// <summary>卡死计时签名（turn|acct|fight|acctQ）；变化则重置，避免正常选指令累计超时。</summary>
     private static string _battleUnableActStuckSig = "";
     private const int BpFlagPlayerMenuNon = 4;
+    private const int BpFlagEnemySurprisal = 2; // BP_FLAG.ENEMY_SURPRISAL 被偷袭
     private const int BpFlagPetMenuNon = 8;
     private const int BpFlagPet = 0x20;
     private const long BcUnableActMask = 0x2L | 0x20L | 0x40L; // 死亡 | 睡眠 | 石化
@@ -1120,6 +1148,8 @@ public static partial class SeqChapterTestUi
     private static bool _floraHealResumeEscort;
     /// <summary>这次治疗是中控「自动补血」拉起的。其它脚本借用治疗时不改中控结果。</summary>
     private static bool _floraHealFromControl;
+    /// <summary>中控勾了「仅回城」。回到记录点 2 就结束，不去医院。</summary>
+    private static bool _floraHealTownOnly;
 
     // ----- 存钱：回城点3 = 法兰 1000 (242,100)。PathFinder.recordPoints[2]，SendMenu(3,"3")。不是回城点6 -----
     private const int SaveGoldRecordIndex = 3;
@@ -1154,7 +1184,17 @@ public static partial class SeqChapterTestUi
     private const int SaveGoldPhaseWaitDeposit = 12;
     private const int SaveGoldPhaseLeave = 13;
     private const int SaveGoldPhaseWaitLeave = 14;
+    private const int SaveGoldPhaseWithdraw = 15;
+    private const int SaveGoldPhaseWaitWithdraw = 16;
+    private const int SaveGoldPhaseSplitDeposit = 17;
+    private const int SaveGoldPhaseSplitWaitDeposit = 18;
+    private const int SaveGoldPhaseSplitWithdraw = 19;
+    private const int SaveGoldPhaseSplitWaitWithdraw = 20;
     private static bool _saveGoldActive;
+    /// <summary>本次存完后，队长把账号银行魔币全部取出。开跑时记下，中途改勾选不影响。</summary>
+    private static bool _saveGoldCaptainTake;
+    private static bool _saveGoldTook;
+    private static int _saveGoldWithdrawTries;
     private static int _saveGoldPhase;
     private static int _saveGoldTries;
     private static long _saveGoldSinceMs;
@@ -1165,6 +1205,8 @@ public static partial class SeqChapterTestUi
     private static int _saveGoldDepositTries;
     private static long _saveGoldGoldBefore;
     private static int _saveGoldSavedCount;
+    /// <summary>分钱时每个队员取的数额。0 表示这次是普通存钱。</summary>
+    private static long _saveGoldSplitEach;
     private static int _saveGoldLastX = -1;
     private static int _saveGoldLastY = -1;
 
@@ -1206,6 +1248,96 @@ public static partial class SeqChapterTestUi
     private static int _enchantStoneStoreSkip;
     private static HashSet<string> _enchantStoneGaveUp;
     private static long _enchantStoneLastOpenMs;
+
+    // ----- 接锅：队长背包里名字带「寿喜锅」的道具，一格一格存账号银行。只在脚本页，不进中控。-----
+    // 未鉴定料理实例名是「料理」，鉴定名「寿喜锅」在道具表上，匹配走 BagDataMatchesKeyword。
+    private const string PotReceiveKeyword = "寿喜锅";
+    private const int PotReceiveMaxTries = 3;
+    private const long PotReceiveWaitMs = 1000;
+    private static bool _potReceiveActive;
+    private static int _potReceiveIndex = -1;
+    private static int _potReceiveTries;
+    private static bool _potReceiveWaiting;
+    private static long _potReceiveSinceMs;
+    private static int _potReceivePut;
+    private static int _potReceiveSkip;
+    private static HashSet<int> _potReceiveGaveUp;
+    private static string _potReceiveNote = "";
+
+    // ----- 6/7级宝石传递（仅中控）：先开随机宝石袋，再把对应品质一格一格经超银交给队长 -----
+    private static string Gem6BagKeyword = "随机宝石袋6级";
+    private static string Gem6GemKeyword = "还不错的";
+    private static string Gem6Title = "6级宝石传递";
+    /// <summary>私有脚本。本机 true；发傻瓜包时 publish_foolproof 改为 false，不进包。</summary>
+    private const bool EnablePrivateGem6Transfer = true;
+    /// <summary>私有脚本。7级宝石传递。本机 true；发傻瓜包时改为 false，不进包。</summary>
+    private const bool EnablePrivateGem7Transfer = true;
+    /// <summary>私有脚本。村庄传送。本机 true；发傻瓜包时改为 false，不进包。</summary>
+    private const bool EnablePrivateVillageWarp = true;
+    /// <summary>慎用。高阶版和自用版保留。融合版打包时改为 false。</summary>
+    private const bool EnablePrivateBaptismReady = true;
+    /// <summary>脚本页「循环洗礼项链」。高阶版和自用版保留。融合版打包时改为 false。</summary>
+    private const bool EnableBaptismNecklace = true;
+    /// <summary>护航页「感恩循环」。融合版、高阶版和自用版都显示。</summary>
+    private const bool EnableThanksLoop = true;
+    /// <summary>私有脚本。本机 true；发傻瓜包时 publish_foolproof 改为 false，不进包。</summary>
+    private const bool EnablePrivateKaramay = true;
+    /// <summary>私有脚本。偷渡、偷渡2。本机 true；发傻瓜包时改为 false，不进包。</summary>
+    private const bool EnablePrivateStowaway = true;
+    /// <summary>私有脚本。转职忍者，只在中控私有指令里。本机 true；发傻瓜包时改为 false，不进包。</summary>
+    private const bool EnablePrivateNinjaJob = true;
+    /// <summary>私有脚本。改水晶元素。本机 true；发傻瓜包时改为 false，不进包。</summary>
+    private const bool EnablePrivateCrystalElement = true;
+    /// <summary>慎用。傻瓜包也保留。</summary>
+    private const bool EnablePrivateNinjaPoint = true;
+    /// <summary>慎用。傻瓜包也保留。</summary>
+    private const bool EnablePrivateFreeReset = true;
+    private const int Gem6MaxFails = 3;
+    private const long Gem6OpenWaitMs = 2000;
+    private const long Gem6StepWaitMs = 1200;
+    private const long Gem6BankWaitMs = 8000;
+    private const long Gem6SortWaitMs = 1200;
+    private const int Gem6PhaseOpen = 1;
+    private const int Gem6PhaseOpenWait = 2;
+    private const int Gem6PhaseBankOpen = 3;
+    private const int Gem6PhaseBankWait = 4;
+    private const int Gem6PhaseWork = 5;
+    private const int Gem6PhaseWaitStore = 6;
+    private const int Gem6PhaseWaitTake = 7;
+    private const int Gem6PhaseSort = 8;
+    private const int Gem6PhaseAppraise = 9;
+    private const int Gem6AppraiseMaxFails = 5;
+    private const long Gem6AppraiseWaitMs = 1500;
+    private static bool _gem6Active;
+    private static int _gem6Phase;
+    private static long _gem6SinceMs;
+    private static string _gem6Note = "";
+    private static string _gem6WorkUid = "";
+    private static int _gem6ListIndex = -1;
+    private static int _gem6BagIndex = -1;
+    private static int _gem6PileBefore;
+    private static int _gem6ItemId;
+    private static int _gem6OpenTries;
+    private static int _gem6StoreTries;
+    private static int _gem6TakeTries;
+    private static int _gem6Opened;
+    private static int _gem6Moved;
+    private static int _gem6BankIndex = -1;
+    private static int _gem6ExpectPile;
+    private static int _gem6SortResume;
+    private static bool _gem6DidSort;
+    private static bool _gem6ConfirmClicked;
+    private static int _gem6AppraiseFails;
+    private static int _gem6AppraiseIndex = -1;
+    private static bool _gem6AppraiseWaiting;
+    private static bool _gem6AppraiseUseUnbind;
+    private static long _gem6AppraiseGoldBefore;
+    private static long _gem6AppraiseUnbindBefore;
+    private static long _gem6AppraiseSettleUntil;
+    private static bool _gem6AppraisePayPicked;
+    private static string _gem6AppraiseDialogLogged;
+    private static long _gem6AppraiseConfirmHoldUntil;
+    private static string _gem6UiAtSend;
 
     // ----- 单向道具交易（A→B，独立可复用） -----
     private const long PlayerTradeTimeoutMs = 90000;
@@ -1252,6 +1384,10 @@ public static partial class SeqChapterTestUi
     private static object _playerTradeOrigListener;
     private static object _playerTradeHookDelegate;
     private static int _playerTradeEmptyBefore;
+    /// <summary>这一笔摆的是宠物（Proto_TradeList.Type=2），不是道具。</summary>
+    private static bool _playerTradePetMode;
+    private static int _playerTradePetIndex = -1;
+    private static int _playerTradePetCountBefore;
 
     // ----- 中控交易：回城点2（同法兰治疗）→ 1000(65,73) -----
     private const int TradeSpotFloor = 1000;
@@ -1298,8 +1434,8 @@ public static partial class SeqChapterTestUi
     private static bool _tradeSecOpened;
     private static bool _tradeSecInputEnded;
 
-    // ----- 中控交易：超银取（按堆叠） -----
-    // 堆叠 = 取出后每格最多几瓶；总上限 = 空格数 × 堆叠（如 5 空 × 20 = 最多取 100）
+    // ----- 中控交易：超银取（按背包堆叠） -----
+    // 背包堆叠 = 背包里该道具每格堆叠量；总上限 = 空格数 × 堆叠（如 5 空 × 20 = 最多取 100）
     private const long TradeBankWaitMs = 8000;
     private const int TradeBankPhaseOpen = 1;
     private const int TradeBankPhaseWait = 2;
@@ -1333,6 +1469,9 @@ public static partial class SeqChapterTestUi
     private static long _floraHealDelayUntilMs;
     private static long _floraHealActionAtMs;
     private static long _floraHealLastLookMs;
+    private static int _floraHealConfirmSeq = int.MinValue;
+    private static long _floraHealConfirmMs;
+    private static string _floraHealBtnDump = "";
     private static string _floraHealNote = "";
     private static bool _floraHealLastOk;
     private static object _floraHealStatusText;
@@ -1464,8 +1603,11 @@ public static partial class SeqChapterTestUi
     private static bool _escort119TeleportDone7;
     private static bool _escortHangupTeleportPending;
     private static long _escortHangupTeleportAtMs;
+    private static long _escortHangupTeleportLandedMs;
     private static int _escortHangupTeleportExpectFloor;
     private const long EscortHangupTeleportWaitMs = 4000;
+    /// <summary>重阳传送落地后再等这么久才点任务，避免按旧坐标走出一条路。</summary>
+    private const long ChongyangAfterTeleportNavMs = 1000;
     private static int _escort119PendingAfterGateStep = -1;
     private static int _prevRunTaskId = -999;
     private static int _lastPosX = int.MinValue;
@@ -1583,7 +1725,7 @@ public static partial class SeqChapterTestUi
     private static readonly int[] BaptismPrepMissionIds =
         { Baptism1MissionId, Baptism2MissionId, Baptism4MissionId, Baptism5MissionId };
 
-    // ----- 魔物遗迹循环。先开 AI战斗+AI魔物。每轮：5人且队长非绑定金币≥10万 → 法兰治疗 → 回登入点 → 43100(147,151) → 43186(15,5) → 挑战。二层三层按记录点从近到远导航，走通记下起点终点，都走不通则暂停。存完改造图回到轮首。战败停止。 -----
+    // ----- 魔物遗迹循环。先开 AI战斗+AI魔物。启动时跳过战斗首回合 0、每回合 0。每轮：5人且队长非绑定金币≥10万 → 法兰治疗 → 回登入点 → 43100(147,151) → 43186(15,5) → 挑战。二层三层按记录点从近到远导航，走通记下起点终点，都走不通则暂停。进二层若刚换到 5 线，先停 1 秒再寻路。第三场打完换到 5 线，再停 1 秒，然后等出口。存完改造图后再停 1 秒开下一轮。战败停止。 -----
     private static bool _relicActive;
     private static int _relicPhase;
     private static int _relicStageIndex;
@@ -1706,10 +1848,15 @@ public static partial class SeqChapterTestUi
     private const int RelicPhaseWaitExit = 15;
     private const int RelicPhaseWalkExit = 16;
     private const int RelicPhaseTalkExit = 17;
-    /// <summary>出口选第二项后，全员背包里名字含「改造图」的道具存进账号银行。</summary>
+    /// <summary>出口选第二项后，再点领奖弹窗的确定。</summary>
+    private const int RelicPhaseExitOk = 28;
+    private const long RelicExitOkWaitMs = 5000;
+    private const long RelicExitWarpWaitMs = 12000;
+    private const long RelicExitLandMs = 2000;
+    /// <summary>出口选第二项并点确定后，全员背包里名字含「改造图」的道具存进账号银行。</summary>
     private const int RelicPhaseBank = 18;
     private const string RelicBlueprintKeyword = "改造图";
-    private const long RelicBankGapMs = 2000;
+    private const long RelicBankGapMs = 1000;
     private const long RelicBankAppearWaitMs = 8000;
     private const int RelicBankMaxFails = 5;
     /// <summary>回登入点后的城，以及门口切过去的挑战图。</summary>
@@ -1722,19 +1869,33 @@ public static partial class SeqChapterTestUi
     private const long RelicSettleMs = 1000;
     private const int RelicPhasePrep = 19;
     private const int RelicPhaseHeal = 20;
-    /// <summary>治疗完成后魔池低于 10000：吃锅子 15211×100，背包不够从超银取。失败则停脚本。</summary>
+    /// <summary>治疗完成后魔池低于 10000：先用饭团 15210×100，不够再用锅子 15211×100。失败则停脚本。</summary>
     private const int RelicPhaseMp = 25;
     private const int RelicMpLow = 10000;
-    private const int RelicMpItemId = 15211;
     private const int RelicMpUseNum = 100;
     private const int RelicPhaseWaitLogin = 21;
     private const int RelicPhaseWalkGate = 22;
     private const int RelicPhaseWaitWarp = 23;
     private const int RelicPhaseWalkDoor = 24;
+    /// <summary>第三场（Boss）打完：换到排序后的第 5 线，再停 1 秒。</summary>
+    private const int RelicPhaseAfterBoss = 26;
+    private const int RelicAfterBossLineNo = 5;
+    private const int RelicAfterBossStayMinMs = 1000;
+    private const int RelicAfterBossStaySpanMs = 1;
+    private const long RelicAfterBossLineWaitMs = 1000;
+    private static long _relicAfterBossUntilMs;
+    private static bool _relicAfterBossLineSent;
+    /// <summary>二层换到 5 线后先停 1 秒，再进入寻路。</summary>
+    private static bool _relicFloor2LineHeld;
+    private static long _relicFloor2LineUntilMs;
+    /// <summary>一轮存完改造图后、下一轮开始前的停留。</summary>
+    private const int RelicPhaseLoopGap = 27;
+    private static long _relicLoopGapUntilMs;
     private static int _relicRound;
     private static bool _relicMpDone;
     private static bool _relicLoginLineSent;
     private static int _relicMpStep;
+    private static int _relicMpPickId;
     private static long _relicMpWaitMs;
     private static long _relicMpWhOpenMs;
     private static bool _relicMpWhTabDone;
@@ -1770,6 +1931,9 @@ public static partial class SeqChapterTestUi
     private static int _relicExitApproachStep;
     private static int _relicExitApproachTries;
     private static bool _relicExitReturning;
+    private static bool _relicExitConfirmed;
+    private static long _relicExitConfirmAtMs;
+    private static long _relicExitWarpAtMs;
     /// <summary>一层关卡，顺序与界面左侧按种族排序一致。Id 即挑战包 LayerId。</summary>
     private static readonly int[] RelicStageIds = { 11, 21, 31, 41, 51, 61, 71, 81, 91 };
     private static readonly string[] RelicStageNames =
@@ -1834,7 +1998,7 @@ public static partial class SeqChapterTestUi
     /// <summary>角色之间切换的额外间隔。</summary>
     private const long PetNamerRoleMs = 1000;
 
-    // ----- 一键丢弃垃圾（5 角色背包，关键字 / 低级未鉴定宝石装备 / 图鉴卡） -----
+    // ----- 一键丢弃垃圾（5 角色背包：模糊关键字 / 精确名 / 低级未鉴定宝石装备 / 图鉴卡） -----
     private static bool _junkDropActive;
     /// <summary>这次丢弃是中控拉起的。脚本页自己点开时不改中控结果。</summary>
     private static bool _junkDropFromControl;
@@ -1860,14 +2024,39 @@ public static partial class SeqChapterTestUi
     private const int JunkDropBagStart = 8;
     private const int JunkDropMaxLevel = 4;
     private const int JunkDropAppraisalFlag = 4; // PROTO_ITEM_FLAG_APPRAISAL
+    /// <summary>模糊：名字或未鉴定名包含即丢。</summary>
     private static readonly string[] JunkDropNameKeywords =
     {
         "引魔香", "绿头盔", "红头盔", "封印卡", "铜钥匙", "梦幻头巾",
-        "红凤凰的羽毛", "蓝凤凰的羽毛", "试炼洞穴", "乐谱",
+        "红凤凰的羽毛", "蓝凤凰的羽毛", "试炼洞穴", "乐谱", "五仁",
+    };
+    /// <summary>精确：名字或未鉴定名必须完全等于这一项才丢。</summary>
+    private static readonly string[] JunkDropExactNames =
+    {
+        "77", "年", "国", "庆", "典", "盛", "法", "兰",
     };
 
-    // ----- 开书脚本：用抉择宝箱 → 丢「技能书」且非「追月」；丢失败右上移2格再试一次 -----
+    // ----- 开书脚本：用抉择宝箱 → 丢「技能书」，名字含「追月」的留下；丢失败右上移2格再试一次 -----
+    /// <summary>开书已下架。入口已删，流水线不再启动。</summary>
+    private const bool EnablePrivateOpenBook = false;
+    /// <summary>慎用。傻瓜包也保留。</summary>
+    private const bool EnablePrivatePetSplit = true;
+    /// <summary>慎用。傻瓜包也保留。</summary>
+    private const bool EnablePrivateHangNav = true;
+    /// <summary>慎用。傻瓜包也保留。</summary>
+    private const bool EnablePrivateSellStone = true;
+    /// <summary>慎用。傻瓜包也保留。</summary>
+    private const bool EnablePrivateSwitchCaptain = true;
+    /// <summary>慎用。傻瓜包也保留。</summary>
+    private const bool EnablePrivateHpPool = true;
+    /// <summary>慎用。傻瓜包也保留。</summary>
+    private const bool EnablePrivateLoginGate = true;
+    /// <summary>慎用。傻瓜包也保留。</summary>
+    private const bool EnablePrivateBagExpand = true;
+    /// <summary>慎用。傻瓜包也保留。</summary>
+    private const bool EnablePrivateJobUpgrade = true;
     private static bool _openBookActive;
+    private static bool _openBookFromControl;
     private static int _openBookPhase;
     private static long _openBookDelayUntilMs;
     private static string _openBookNote = "";
@@ -1891,7 +2080,7 @@ public static partial class SeqChapterTestUi
     private const int OpenBookPhaseMove = 5;
     private const string OpenBookChestKw = "抉择宝箱";
     private const string OpenBookSkillKw = "技能书";
-    private const string OpenBookKeepKw = "追月";
+    private static readonly string[] OpenBookKeepKeywords = { "追月" };
     private const long OpenBookUseWaitMs = 400;
     private const long OpenBookConfirmTimeoutMs = 8000;
     private const long OpenBookDropWaitMs = 800;
@@ -2029,8 +2218,16 @@ public static partial class SeqChapterTestUi
 
     /// <summary>AI百人：开则集火名单按配置。可与 AI战斗同时开，不另发出手。</summary>
     private static bool _superAiDojoMode;
+    private static int _aiLearnFullBattle = int.MinValue;
+    private static int _aiLearnFullTurn = int.MinValue;
+    private static int _aiLearnCreateLogged = int.MinValue;
+    private static readonly HashSet<string> _aiLearnSeenBlobs = new HashSet<string>(StringComparer.Ordinal);
     /// <summary>AI魔物遗迹：先打最大血最高的首领，死后按当前血量从低到高。人物走自动/VIP，不丢血瓶。</summary>
     private static bool _superAiRelicMode;
+    /// <summary>重阳活动脚本开着时：首领战只写集火锚点，出手交给自动或 VIP。</summary>
+    private static bool _superAiChongyangMode;
+    /// <summary>本场重阳首领战已经提示过临时打开圣骑士魔剑士。</summary>
+    private static int _chongyangAoeTipBattle = -1;
     private static int _superAiRelicBossBattle = -1;
     private static int _superAiRelicBossIdx = -1;
 
@@ -2039,7 +2236,7 @@ public static partial class SeqChapterTestUi
 
     private static readonly string[] SuperAiDojoPriorityDefaults =
     {
-        "诺利", "艾汀", "盖美拉", "露比", "艾尔卡丝", "佛利", "阿卡斯"
+        "诺利", "艾汀", "盖美拉", "露比", "艾尔卡丝", "佛利", "阿卡斯", "无限刀", "法而肯"
     };
 
     private static bool _superAiDojoPriorityLoaded;
@@ -2060,6 +2257,7 @@ public static partial class SeqChapterTestUi
     private const int SuperAiSkillIdMagicAbsorb = 58;
     private const int SuperAiSkillIdAtkInvalid = 59;
     private const int SuperAiSkillIdMagicInvalid = 60;
+    private const int SuperAiPreferSkillLevel = 2;
     /// <summary>牛鬼攻无 / 金银角魔无：多开共享认领，同一战斗回合只一人放。</summary>
     private static readonly object PartyInvalidClaimLock = new object();
     private static int _partyInvalidClaimBattle = int.MinValue;
@@ -2072,6 +2270,20 @@ public static partial class SeqChapterTestUi
     private static string _partyInvalidArmedStr = "";
     private static bool _partyInvalidLiveSend;
     private const string PartyInvalidClaimFileName = "super_ai_party_invalid.claim";
+
+    /// <summary>金银角魔无 / 牛鬼攻无：本回合施法者到目标。金银角己宠→他宠→人，牛鬼人→宠。</summary>
+    private static string _partyGuardLogTag = "goldsilver magicGuard";
+    private static int _goldSilverGuardPlanBattle = -1;
+    private static int _goldSilverGuardPlanTurn = -1;
+    private static readonly Dictionary<int, int> _goldSilverGuardTargetByCaster =
+        new Dictionary<int, int>();
+    private static readonly Dictionary<int, int> _goldSilverGuardSkillByCaster =
+        new Dictionary<int, int>();
+    /// <summary>同一回合每个施法者只发一次。不能按技能把同进程后面的人全部挡掉。</summary>
+    private static int _goldSilverGuardSentBattle = int.MinValue;
+    private static int _goldSilverGuardSentTurn = int.MinValue;
+    private static readonly HashSet<int> _goldSilverGuardSentCasters = new HashSet<int>();
+    private static int _partyInvalidClaimTargetIdx = -1;
 
     /// <summary>本回合血瓶规划：先列可丢药者再配对，一人一瓶、一目标一瓶。</summary>
     private static int _superAiPotionPlanBattle = -1;
@@ -2109,12 +2321,12 @@ public static partial class SeqChapterTestUi
     /// <summary>特殊模式标题后缀，完整标题为「AI战斗-{Title}」。</summary>
     private static string _superAiSpecialRuleTitle = "";
     private static int _superAiLastFocusAnchorIdx = -1;
+    /// <summary>无宠二动前临时写过官方集火，第二包发出后要清掉。</summary>
+    private static bool _superAiNoPetSecondFocusArmed;
     private static string _superAiLastFocusAnchorName = "";
     private static bool _superAiRewriteBusy;
     private static string _superAiRetargetSeenKey = "";
     private static int _superAiRetargetSeenMs;
-    /// <summary>百人战官方常把自动关掉，VIP 就不发攻击包，改目标也没机会。隔一段时间拉回。</summary>
-    private static long _superAiDojoAutoEnsureMs;
     private static readonly Dictionary<int, SuperAiEnemyRole> _superAiEnemyRoleByIdx =
         new Dictionary<int, SuperAiEnemyRole>();
     private static readonly List<string> _superAiStartEnemyNames = new List<string>();
@@ -2126,6 +2338,7 @@ public static partial class SeqChapterTestUi
     private const string SuperAiSpecialIdGoldSilver = "goldsilver";
     private const string SuperAiSpecialIdRepChallenge = "repchallenge";
     private const string SuperAiSpecialIdBullGhost = "bullghost";
+    private const string SuperAiSpecialIdTurkey = "turkey";
 
     /// <summary>战栗袭心配置 SkillId；宠栏位常存 TechId（6xx），匹配见 SuperAiPetTechMatchesWant。</summary>
     private const int SuperAiSkillIdTremble = 6;
@@ -2153,11 +2366,16 @@ public static partial class SeqChapterTestUi
     private const int BtTargetCheckWeapon = 0x400;
     /// <summary>菲尔尼一阶段：士官长蓝绝对值低于此值即视为抽完（不是百分比）。</summary>
     private const int SuperAiFerniDrainMpThreshold = 70;
+    /// <summary>万圣抽蓝：只剩一个敌人，且当前蓝大于此值。</summary>
+    private const int SuperAiHalloweenDrainMpAbove = 70;
     private const string SuperAiEnemyNameFerni = "菲尔尼";
     private const string SuperAiEnemyNameSergeant = "士官长";
     private const string SuperAiEnemyNameGoldKing = "金角大王";
-    private const string SuperAiEnemyNameXingXiong = "星雄";
+    /// <summary>牛鬼集火序（名含即命中）：星 → 石 → 金 → 霸 → 牛鬼。</summary>
+    private static readonly string[] SuperAiBullGhostFocusOrder = { "星", "石", "金", "霸", "牛鬼" };
     private const string SuperAiEnemyNameSilverKing = "银角大王";
+    /// <summary>金银角清杂时优先打的杂兵（名含即命中）。</summary>
+    private const string SuperAiEnemyNameGoldSilverRock = "岩石";
     /// <summary>声望挑战激活关键字。</summary>
     private const string SuperAiEnemyNameFallenDukeTerun = "堕落公爵特伦";
     /// <summary>声望挑战集火序（名含即命中）。</summary>
@@ -2217,6 +2435,12 @@ public static partial class SeqChapterTestUi
             Id = SuperAiSpecialIdBullGhost,
             Title = "回来报仇的牛鬼",
             Keywords = new[] { "回来报仇的牛鬼" }
+        },
+        new SuperAiSpecialRule
+        {
+            Id = SuperAiSpecialIdTurkey,
+            Title = "火鸡先驱者",
+            Keywords = new[] { "火鸡先驱者" }
         }
     };
     /// <summary>VIP AutoSkillType：与 BattleProcesser.TryUseVipAutoSkill 一致，便于后续决策。</summary>
@@ -2531,6 +2755,13 @@ public static partial class SeqChapterTestUi
             d["bag_empty"] = 0;
         }
 
+        d["escort_on"] = _escortActive;
+        d["escort_hold"] = _escortPaused;
+        d["escort_task_id"] = _escortMissionId;
+        d["escort_task_title"] = _escortMissionTitle ?? "";
+        d["escort_q_index"] = _escortQueueIndex;
+        d["escort_q_count"] = _escortQueue.Count;
+        d["escort_reason"] = _escortPauseReason ?? "";
         d["ctrl_ok"] = _ctrlOk;
         d["ctrl_msg"] = _ctrlMsg ?? "";
         d["ctrl_unix"] = _ctrlUnix;
@@ -2541,6 +2772,7 @@ public static partial class SeqChapterTestUi
     public static void Tick()
     {
         _updateCalls++;
+        ResetReflectionCacheIfAssembliesChanged();
 
         if (_pendingAutoMinimizeMs > 0 && NowMs() >= _pendingAutoMinimizeMs)
         {
@@ -2575,15 +2807,48 @@ public static partial class SeqChapterTestUi
             TickLingTang();
             TickSkCNav();
             TickSuperAi();
+            TickAiLearn();
             TickSuperAiPrep();
             TickSuperAiPotionBankPull();
             TickPetNamer();
             TickJunkDrop();
+            TickNamedItem();
+            TickPetEquipCompose();
+            TickPetEquipPipe();
+            TickPetTradeCompose();
+            TickAreaExtractOnce();
             TickOpenBook();
             TickScriptWingTest();
+            TickChongyangDefeatWatch();
+            TickHalloweenDefeatWatch();
+            TickThanksDefeatWatch();
             TickFloraHeal();
             TickCrystalChallenge();
             TickRelicLoop();
+            TickChongyang();
+            TickHalloween();
+            TickThanks();
+            TickBrown();
+            TickGiftCode();
+            TickMonthCard();
+            TickPetSplit();
+            TickGoldPet();
+            TickHangNav();
+            TickNavGo();
+            TickSellStone();
+            TickHpPool();
+            TickBagExpand();
+            TickJobUpgrade();
+            TickGuildOp();
+            TickCrystalElem();
+            TickStowDriver();
+            TickStow2Driver();
+            TickKaramay();
+            TickNinjaJob();
+            TickSkillLearn();
+            TickBattlePass();
+            TickLevelGift();
+            TickCollectWord();
             TickRelicNpcRecord();
             TickFullAutoScript();
             TickWarpWait();
@@ -2594,7 +2859,18 @@ public static partial class SeqChapterTestUi
             TickBrawlSign();
             TickMoneyFarm();
             TickSaveGold();
+            TickBaptismReady();
+            TickBaptismNecklace();
+            TickBaptismView();
+            TickCoinExchange();
+            TickShopBuy();
+            TickOreBarTest();
+            TickBuySugar();
             TickEnchantStoneSort();
+            TickItemDistribute();
+            TickPotReceive();
+            TickGem6Transfer();
+            TickFreeReset();
             TickPlayerTrade();
             TickTradeGotoSpot();
             TickTradeBankTake();
@@ -2688,7 +2964,7 @@ public static partial class SeqChapterTestUi
 
     /// <summary>
     /// 汇总各功能 DLL 后缀（计数挂机/自动提取等）刷新窗口标题。
-    /// 供 DLL 在事件触发时调用（RefreshTitleFromFeature），面板 Tick 每 2s 兜底。
+    /// 供 DLL 在事件触发时调用（RefreshTitleFromFeature），面板 Tick 每 1s 兜底。
     /// 标题格式：{产品名} {服务器} {角色} Lv.{等级} + 空格 + 各后缀（空格分隔）。
     /// </summary>
     public static void RefreshTitleFromFeature()
@@ -2751,6 +3027,7 @@ public static partial class SeqChapterTestUi
         var parts = new System.Collections.Generic.List<string>();
         // 只保留计数挂机标题（挂机）；采集/抓宠等不再影响窗口标题
         AppendFeatureSuffix("SeqChapterCountFarm", parts);
+        AppendFeatureSuffix("SeqChapterAreaExtract", parts);
         AppendFeatureSuffix("SeqChapterBearSlayer", parts);
         if (_battleMode == ModeEscortBattle)
         {
@@ -2763,6 +3040,11 @@ public static partial class SeqChapterTestUi
             if (_escortBattleExtractOn)
             {
                 line += " 采集" + _escortBattleFightCount + "/" + EscortBattleExtractEvery;
+            }
+
+            if (_escortBattleComposeOn)
+            {
+                line += " 宠装" + _escortBattleComposeCount + "/" + EscortBattleComposeEvery;
             }
 
             parts.Add(line);
@@ -2900,10 +3182,11 @@ public static partial class SeqChapterTestUi
         CaptureWildPetNameFromUi();
         ReadDojoTargetLayerFromUi();
         ReadDojoHellFloorFromUi();
+        ReadPetComposeMaxLevel();
         _tab = tab;
         WriteLog("ShowTab " + tab);
         ClearBody();
-        // 非 AI 页恢复默认面板尺寸
+        // 非 AI 页用默认面板尺寸，和战斗、设置同一块区域。
         if (tab != TabSuperAi)
         {
             SetShellSize(620f, 620f);
@@ -3254,7 +3537,7 @@ public static partial class SeqChapterTestUi
         ToggleAreaExtractScript();
     }
 
-    /// <summary>脚本页「提取采集物」开关：开则立刻跑 + 每5分钟；单格提不出则跳过，不自动关。</summary>
+    /// <summary>脚本页「提取采集物」开关：开则立刻全部提取，之后每 15 分钟再提。标题每秒倒计时。</summary>
     private static void ToggleAreaExtractScript()
     {
         try
@@ -3968,6 +4251,242 @@ public static partial class SeqChapterTestUi
         }
     }
 
+    private static bool _areaExtractOnceWatch;
+    private static bool _areaExtractOnceSawBusy;
+    private static bool _areaExtractOnceIsDelete;
+
+    /// <summary>中控「一键采集提取」：有货的格子全部取出，只跑一轮，不打开每 15 分钟的循环。</summary>
+    public static string TryStartAreaExtractOnceFromControl()
+    {
+        if (IsAreaExtractBusy())
+        {
+            SetControlResult(false, "一键采集提取已在运行");
+            return "一键采集提取已在运行";
+        }
+
+        if (!TryStartAreaExtractAllOnce())
+        {
+            SetControlResult(false, "一键采集提取启动失败");
+            return "一键采集提取启动失败";
+        }
+
+        _areaExtractOnceWatch = true;
+        _areaExtractOnceSawBusy = false;
+        _areaExtractOnceIsDelete = false;
+        Tip("一键采集提取：开始一轮");
+        WriteLog("area extract once start");
+        SetControlResult(false, "进行中 一键采集提取");
+        return "已启动";
+    }
+
+    /// <summary>中控「一键采集删除」：有货的格子全部删除，只跑一轮。跟提取同一批在线角色。</summary>
+    public static string TryStartAreaDeleteOnceFromControl()
+    {
+        if (IsAreaExtractBusy())
+        {
+            SetControlResult(false, "一键采集删除已在运行");
+            return "一键采集删除已在运行";
+        }
+
+        if (!TryStartAreaDeleteAllOnce())
+        {
+            SetControlResult(false, "一键采集删除启动失败");
+            return "一键采集删除启动失败";
+        }
+
+        _areaExtractOnceWatch = true;
+        _areaExtractOnceSawBusy = false;
+        _areaExtractOnceIsDelete = true;
+        Tip("一键采集删除：开始一轮");
+        WriteLog("area delete once start");
+        SetControlResult(false, "进行中 一键采集删除");
+        return "已启动";
+    }
+
+    /// <summary>中控「一键采集」。page 0 伐木、1 狩猎、2 挖矿。必须正好 5 人，先重叠再给 5 个号开始采集。</summary>
+    public static string TryStartAreaGatherFromControl(int page)
+    {
+        if (page < 0 || page > 2)
+        {
+            page = 0;
+        }
+
+        var names = new[] { "伐木", "狩猎", "挖矿" };
+        var name = names[page];
+        var teamNum = GetEscortTeamNum();
+        if (teamNum != 5)
+        {
+            var fail = "不是5人（现" + teamNum + "人），采集失败";
+            SetControlResult(false, fail);
+            Tip(fail);
+            WriteLog("area-gather fail team=" + teamNum);
+            return fail;
+        }
+
+        var uids = CollectExactTeamUids();
+        if (uids.Count != 5)
+        {
+            var fail = "队伍不是5人（读到" + uids.Count + "人），采集失败";
+            SetControlResult(false, fail);
+            Tip(fail);
+            WriteLog("area-gather fail uids=" + uids.Count);
+            return fail;
+        }
+
+        var main = Convert.ToString(GetStaticMember("PlayerDataHolder", "MainPlayerUid") ?? "") ?? "";
+        if (!TrySendTeamOperation("重叠站位", main))
+        {
+            var fail = "一键重叠失败，采集未发";
+            SetControlResult(false, fail);
+            Tip(fail);
+            WriteLog("area-gather overlap fail");
+            return fail;
+        }
+
+        var sent = 0;
+        for (var i = 0; i < uids.Count; i++)
+        {
+            if (TrySendAreaStart(uids[i], page + 1))
+            {
+                sent++;
+            }
+        }
+
+        if (sent != 5)
+        {
+            var fail = name + "只发给" + sent + "人";
+            SetControlResult(false, fail);
+            Tip(fail);
+            WriteLog("area-gather partial " + name + " sent=" + sent);
+            return fail;
+        }
+
+        var ok = "已采集 " + name + " 5人";
+        SetControlResult(true, ok);
+        Tip("一键采集：" + name);
+        WriteLog("area-gather ok " + name);
+        return ok;
+    }
+
+    private static List<string> CollectExactTeamUids()
+    {
+        var result = new List<string>();
+        try
+        {
+            var teamData = GetStaticMember("PlayerDataHolder", "teamData") as Array;
+            if (teamData == null)
+            {
+                return result;
+            }
+
+            foreach (var slot in teamData)
+            {
+                if (slot == null || Convert.ToInt32(GetMember(slot, "UseFlag") ?? 0) != 1)
+                {
+                    continue;
+                }
+
+                var uid = Convert.ToString(GetMember(GetMember(slot, "Player"), "Uid") ?? "");
+                if (!string.IsNullOrEmpty(uid) && !result.Contains(uid))
+                {
+                    result.Add(uid);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            WriteLog("area-gather team uids EX " + RootMessage(ex));
+        }
+
+        return result;
+    }
+
+    private static bool TrySendAreaStart(string uid, int flg)
+    {
+        try
+        {
+            var mgr = GetManagerInstance("CollectionManager");
+            if (mgr == null || string.IsNullOrEmpty(uid))
+            {
+                return false;
+            }
+
+            var send = mgr.GetType().GetMethod(
+                "SendArea",
+                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
+                null,
+                new[] { typeof(string), typeof(string), typeof(int), typeof(int), typeof(int), typeof(int) },
+                null);
+            if (send == null)
+            {
+                WriteLog("area-gather SendArea missing");
+                return false;
+            }
+
+            send.Invoke(mgr, new object[] { "开始采集", uid, 0, 0, -1, flg });
+            WriteLog("area-gather start flg=" + flg + " uid尾" + TailUid(uid));
+            return true;
+        }
+        catch (Exception ex)
+        {
+            WriteLog("area-gather SendArea EX " + RootMessage(ex));
+            return false;
+        }
+    }
+
+    private static int ReadAreaExtractedCount()
+    {
+        try
+        {
+            var t = FindLoadedType("SeqChapterAreaExtract");
+            var m = t?.GetMethod(
+                "GetLastExtractedCount",
+                BindingFlags.Public | BindingFlags.Static,
+                null,
+                Type.EmptyTypes,
+                null);
+            return m?.Invoke(null, null) is int n ? n : 0;
+        }
+        catch
+        {
+            return 0;
+        }
+    }
+
+    private static void TickAreaExtractOnce()
+    {
+        if (!_areaExtractOnceWatch)
+        {
+            return;
+        }
+
+        if (IsAreaExtractBusy())
+        {
+            _areaExtractOnceSawBusy = true;
+            return;
+        }
+
+        if (!_areaExtractOnceSawBusy)
+        {
+            return;
+        }
+
+        _areaExtractOnceWatch = false;
+        var n = ReadAreaExtractedCount();
+        var deleting = _areaExtractOnceIsDelete;
+        _areaExtractOnceIsDelete = false;
+        var note = deleting
+            ? (n > 0 ? "一键采集删除完成，删除 " + n + " 格" : "一键采集删除完成，没有可删除")
+            : (n > 0 ? "一键采集提取完成，提取 " + n + " 格" : "一键采集提取完成，没有可提取");
+        if (n <= 0)
+        {
+            Tip(note);
+        }
+
+        WriteLog((deleting ? "area delete once done " : "area extract once done ") + note);
+        SetControlResult(true, note);
+    }
+
     /// <summary>中控「一键丢弃道具」。与脚本页「一键丢弃」同一条流水线。成功返回「已启动」。</summary>
     public static string TryStartJunkDropFromControl()
     {
@@ -4014,7 +4533,7 @@ public static partial class SeqChapterTestUi
     {
         if (!_junkDropActive)
         {
-            return "一键丢弃: 未启动\n关键字(引魔香/绿红头盔/封印卡/铜钥匙/梦幻头巾/红蓝凤凰羽毛/试炼洞穴/乐谱) + 名含卡片/图鉴卡 + 未鉴定≤4级宝石/装备；5角色；间隔0.5s；同格失败3次停";
+            return "一键丢弃: 未启动\n模糊(引魔香/绿红头盔/封印卡/铜钥匙/梦幻头巾/红蓝凤凰羽毛/试炼洞穴/乐谱/五仁) + 精确(77/年/国/庆/典/盛/法/兰) + 名含卡片/图鉴卡 + 未鉴定≤4级宝石/装备；5角色；间隔0.5s；同格失败3次停";
         }
 
         var total = _junkDropUids != null ? _junkDropUids.Count : 0;
@@ -4025,8 +4544,40 @@ public static partial class SeqChapterTestUi
                + "\n" + (_junkDropNote ?? "");
     }
 
+    /// <summary>中控「开书」。与脚本页同一条流水线，仅队长。成功返回「已启动」。</summary>
+    public static string TryStartOpenBookFromControl()
+    {
+        if (!EnablePrivateOpenBook)
+        {
+            SetControlResult(false, "开书未开放");
+            return "开书未开放";
+        }
+
+        if (_openBookActive)
+        {
+            SetControlResult(false, "开书已在运行");
+            return "开书已在运行";
+        }
+
+        var err = TryArmOpenBook();
+        if (!string.IsNullOrEmpty(err))
+        {
+            SetControlResult(false, "开书 " + err);
+            return err;
+        }
+
+        _openBookFromControl = true;
+        SetControlResult(false, "进行中 开书");
+        return "已启动";
+    }
+
     private static void ToggleOpenBook()
     {
+        if (!EnablePrivateOpenBook)
+        {
+            return;
+        }
+
         if (_openBookActive)
         {
             StopOpenBook("手动停止");
@@ -4035,37 +4586,48 @@ public static partial class SeqChapterTestUi
             return;
         }
 
-        if (_junkDropActive || _floraHealActive || _dojoRunActive || _dojoHellActive || _banshanTestActive
-            || _warpWaitActive || _fullScriptActive || _crystalChallengeActive || _saveGoldActive)
+        var err = TryArmOpenBook();
+        if (!string.IsNullOrEmpty(err))
         {
-            Tip("请先停其它脚本");
+            Tip("开书：" + err);
             return;
+        }
+
+        _openBookFromControl = false;
+        RefreshScriptTabIfVisible();
+        RefreshScriptRunStatus();
+    }
+
+    /// <summary>启动开书。失败返回原因，成功返回空。</summary>
+    private static string TryArmOpenBook()
+    {
+        if (_junkDropActive || _floraHealActive || _dojoRunActive || _dojoHellActive || _banshanTestActive
+            || _warpWaitActive || _fullScriptActive || _crystalChallengeActive || _saveGoldActive || _coinExActive
+            || _potReceiveActive)
+        {
+            return "请先停其它脚本";
         }
 
         if (IsInBattleNow())
         {
-            Tip("战斗中不能开书");
-            return;
+            return "战斗中不能开书";
         }
 
         var uid = GetCaptainUid();
         if (string.IsNullOrEmpty(uid))
         {
-            Tip("开书：无队长");
-            return;
+            return "无队长";
         }
 
         var main = Convert.ToString(GetStaticMember("PlayerDataHolder", "MainPlayerUid") ?? "") ?? "";
         if (string.IsNullOrEmpty(main) || !string.Equals(main, uid, StringComparison.Ordinal))
         {
-            Tip("开书：请在队长窗口运行");
-            return;
+            return "请在队长窗口运行";
         }
 
         if (IsOpenBookBagFull(uid))
         {
-            Tip("开书：队长背包已满，停止");
-            return;
+            return "队长背包已满，停止";
         }
 
         _openBookActive = true;
@@ -4080,8 +4642,7 @@ public static partial class SeqChapterTestUi
         _openBookNote = "开始：队长背包找抉择宝箱";
         Tip("开书：已启动（仅队长）");
         WriteLog("open-book start captain=" + uid);
-        RefreshScriptTabIfVisible();
-        RefreshScriptRunStatus();
+        return "";
     }
 
     private static void StopOpenBook(string reason)
@@ -4092,6 +4653,8 @@ public static partial class SeqChapterTestUi
             return;
         }
 
+        var fromControl = _openBookFromControl;
+        _openBookFromControl = false;
         _openBookActive = false;
         _openBookPhase = OpenBookPhaseIdle;
         _openBookPendingDrop = false;
@@ -4100,6 +4663,14 @@ public static partial class SeqChapterTestUi
             + "（用" + _openBookUsed + "/丢" + _openBookDropped + "）");
         WriteLog("open-book stop " + _openBookNote
                  + " used=" + _openBookUsed + " dropped=" + _openBookDropped);
+        if (fromControl)
+        {
+            var note = _openBookNote;
+            var ok = note.IndexOf("结束", StringComparison.Ordinal) >= 0
+                     || (note.IndexOf("背包已满", StringComparison.Ordinal) >= 0 && _openBookUsed > 0);
+            SetControlResult(ok, "开书 " + note);
+        }
+
         RefreshScriptTabIfVisible();
         RefreshScriptRunStatus();
     }
@@ -4108,7 +4679,7 @@ public static partial class SeqChapterTestUi
     {
         if (!_openBookActive)
         {
-            return "开书: 未启动\n仅队长：用「抉择宝箱」→丢「技能书」且非「追月」；开前包满停；丢失败右上移2格再试；无宝箱停";
+            return "开书: 未启动\n仅队长：用「抉择宝箱」→丢「技能书」，含「追月」的留下；开前包满停；丢失败右上移2格再试；无宝箱停";
         }
 
         return "开书: " + OpenBookPhaseName(_openBookPhase)
@@ -4233,7 +4804,7 @@ public static partial class SeqChapterTestUi
 
     private static void TickOpenBook()
     {
-        if (!_openBookActive)
+        if (!EnablePrivateOpenBook || !_openBookActive)
         {
             return;
         }
@@ -4457,7 +5028,7 @@ public static partial class SeqChapterTestUi
             }
         }
 
-        if (data == null || !IsOpenBookDropName(Convert.ToString(GetMember(data, "Name") ?? "") ?? ""))
+        if (data == null || !IsOpenBookDropData(data))
         {
             // 格变了，重新找
             _openBookPhase = OpenBookPhaseDrop;
@@ -4477,21 +5048,30 @@ public static partial class SeqChapterTestUi
         _openBookNote = "挪位后再丢[" + name + "]";
     }
 
-    private static bool IsOpenBookDropName(string name)
+    private static bool IsOpenBookDropData(object data)
     {
-        if (string.IsNullOrEmpty(name))
+        if (data == null)
         {
             return false;
         }
 
-        if (name.IndexOf(OpenBookSkillKw, StringComparison.Ordinal) < 0)
+        var name = Convert.ToString(GetMember(data, "Name") ?? GetProp(data, "Name") ?? "") ?? "";
+        var secret = Convert.ToString(
+            GetMember(data, "Secretname") ?? GetProp(data, "Secretname") ?? "") ?? "";
+        if (name.IndexOf(OpenBookSkillKw, StringComparison.Ordinal) < 0
+            && secret.IndexOf(OpenBookSkillKw, StringComparison.Ordinal) < 0)
         {
             return false;
         }
 
-        if (name.IndexOf(OpenBookKeepKw, StringComparison.Ordinal) >= 0)
+        for (var i = 0; i < OpenBookKeepKeywords.Length; i++)
         {
-            return false;
+            var keep = OpenBookKeepKeywords[i];
+            if (name.IndexOf(keep, StringComparison.Ordinal) >= 0
+                || secret.IndexOf(keep, StringComparison.Ordinal) >= 0)
+            {
+                return false;
+            }
         }
 
         return true;
@@ -4526,7 +5106,7 @@ public static partial class SeqChapterTestUi
                 }
 
                 var n = Convert.ToString(GetMember(d, "Name") ?? "") ?? "";
-                if (!IsOpenBookDropName(n))
+                if (!IsOpenBookDropData(d))
                 {
                     continue;
                 }
@@ -4824,6 +5404,44 @@ public static partial class SeqChapterTestUi
         return false;
     }
 
+    /// <summary>模糊组包含即中；精确组必须名字完全相同。</summary>
+    private static bool JunkDropNameHit(string name, string secret)
+    {
+        name = (name ?? "").Trim();
+        secret = (secret ?? "").Trim();
+        for (var k = 0; k < JunkDropNameKeywords.Length; k++)
+        {
+            var kw = JunkDropNameKeywords[k];
+            if (string.IsNullOrEmpty(kw))
+            {
+                continue;
+            }
+
+            if ((!string.IsNullOrEmpty(name) && name.IndexOf(kw, StringComparison.Ordinal) >= 0)
+                || (!string.IsNullOrEmpty(secret) && secret.IndexOf(kw, StringComparison.Ordinal) >= 0))
+            {
+                return true;
+            }
+        }
+
+        for (var k = 0; k < JunkDropExactNames.Length; k++)
+        {
+            var exact = JunkDropExactNames[k];
+            if (string.IsNullOrEmpty(exact))
+            {
+                continue;
+            }
+
+            if (string.Equals(name, exact, StringComparison.Ordinal)
+                || string.Equals(secret, exact, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private static bool IsJunkDropTarget(object data)
     {
         try
@@ -4836,14 +5454,9 @@ public static partial class SeqChapterTestUi
 
             var name = Convert.ToString(GetMember(data, "Name") ?? "") ?? "";
             var secret = Convert.ToString(GetMember(data, "Secretname") ?? "") ?? "";
-            for (var k = 0; k < JunkDropNameKeywords.Length; k++)
+            if (JunkDropNameHit(name, secret))
             {
-                var kw = JunkDropNameKeywords[k];
-                if ((!string.IsNullOrEmpty(name) && name.IndexOf(kw, StringComparison.Ordinal) >= 0)
-                    || (!string.IsNullOrEmpty(secret) && secret.IndexOf(kw, StringComparison.Ordinal) >= 0))
-                {
-                    return true;
-                }
+                return true;
             }
 
             // 宠物图鉴卡：按名字（TypeName「图鉴」不可靠）
@@ -5176,9 +5789,14 @@ public static partial class SeqChapterTestUi
             var y = Convert.ToInt32(GetMember(loc, "y") ?? GetMember(loc, "Y") ?? 0);
             var inBattle = Convert.ToBoolean(GetStaticMember("BattleDataHolder", "IsInBattle") ?? false);
             var name = Convert.ToString(GetMember(player, "Name") ?? GetMember(player, "name") ?? "") ?? "";
+            var level = Convert.ToInt32(GetMember(player, "level") ?? GetMember(player, "Level") ?? 0);
 
             sb.AppendLine("【队长】");
             sb.Append("名称: ").AppendLine(string.IsNullOrEmpty(name) ? "(无)" : name);
+            if (level > 0)
+            {
+                sb.Append("等级: ").AppendLine(level.ToString());
+            }
             sb.Append("地图号: ").Append(floor);
             if (!string.IsNullOrEmpty(floorName))
             {
@@ -5187,6 +5805,7 @@ public static partial class SeqChapterTestUi
 
             sb.Append("  坐标: ").Append(x).Append(',').Append(y).AppendLine();
             sb.Append("战斗中: ").AppendLine(inBattle ? "是" : "否");
+            sb.Append("月卡权益剩余: ").AppendLine(FormatCaptainMonthCardRemain(player));
             sb.AppendLine();
             sb.AppendLine("【队伍血魔池】");
             AppendTeamPools(sb);
@@ -5206,6 +5825,70 @@ public static partial class SeqChapterTestUi
         }
 
         return sb.ToString();
+    }
+
+    /// <summary>队长 MonthCardTime（PrivilegeTime）相对服务器时间的剩余。</summary>
+    private static string FormatCaptainMonthCardRemain(object player)
+    {
+        try
+        {
+            if (player == null)
+            {
+                return "读不到";
+            }
+
+            var expire = Convert.ToInt64(GetMember(player, "MonthCardTime") ?? 0);
+            if (expire <= 0)
+            {
+                return "无";
+            }
+
+            var left = expire - ReadServerUnix();
+            if (left <= 0)
+            {
+                return "已到期";
+            }
+
+            var days = left / 86400;
+            var hours = (left % 86400) / 3600;
+            var mins = (left % 3600) / 60;
+            if (days > 0)
+            {
+                return days + "天" + hours + "小时";
+            }
+
+            if (hours > 0)
+            {
+                return hours + "小时" + mins + "分钟";
+            }
+
+            return Math.Max(1, mins) + "分钟";
+        }
+        catch
+        {
+            return "读不到";
+        }
+    }
+
+    private static long ReadServerUnix()
+    {
+        try
+        {
+            var tm = FindType("TimeManager");
+            var m = tm?.GetMethod(
+                "GetServerTime",
+                BindingFlags.Public | BindingFlags.Static | BindingFlags.NonPublic);
+            if (m != null)
+            {
+                return Convert.ToInt64(m.Invoke(null, null) ?? 0);
+            }
+        }
+        catch
+        {
+            // ignore
+        }
+
+        return UnixNow();
     }
 
     /// <summary>读取当前场景地图：floor=地图号（与小地图一致），mapResId=资源 mapid。</summary>
@@ -5432,25 +6115,24 @@ public static partial class SeqChapterTestUi
 
     private static void NavGoTo(int floor, int x, int y, string name)
     {
-        string how;
-        if (!TryNavigateTo(floor, x, y, out how))
+        var msg = BeginNavGo(floor, x, y, name, false);
+        if (!msg.StartsWith("已启动", StringComparison.Ordinal) && !msg.StartsWith("已到达", StringComparison.Ordinal))
         {
-            SetNavStatus("导航失败: " + how);
-            Tip("导航失败: " + how);
-            WriteLog("NavGoTo fail floor=" + floor + " xy=" + x + "," + y + " " + how);
-            return;
+            SetNavStatus(msg);
+            Tip(msg);
         }
-
-        var label = string.IsNullOrEmpty(name) ? "" : (name + " ");
-        SetNavStatus("导航中 " + label + floor + " (" + x + "," + y + ") via " + how);
-        Tip("导航 → " + label + floor + " (" + x + "," + y + ")");
-        WriteLog("NavGoTo ok floor=" + floor + " xy=" + x + "," + y + " how=" + how);
     }
 
     private static void NavStop()
     {
         try
         {
+            if (_navGoActive && _navGoFromControl)
+            {
+                SetControlResult(false, "已停止导航");
+            }
+
+            _navGoActive = false;
             StopTaskNavigation();
             var tm = GetManagerInstance("TaskManager");
             if (tm != null)
@@ -5613,37 +6295,85 @@ public static partial class SeqChapterTestUi
             return false;
         }
 
+        ConstructorInfo preferred = null;
         foreach (var ctor in t.GetConstructors(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
         {
             var ps = ctor.GetParameters();
-            if (ps.Length < 3)
+            if (ps.Length == 4
+                && ps[0].ParameterType == typeof(ushort)
+                && ps[1].ParameterType == typeof(ushort)
+                && ps[2].ParameterType == typeof(ushort))
             {
-                continue;
-            }
-
-            try
-            {
-                var args = new object[ps.Length];
-                args[0] = Convert.ChangeType(mapIndex, ps[0].ParameterType);
-                args[1] = Convert.ChangeType(x, ps[1].ParameterType);
-                args[2] = Convert.ChangeType(y, ps[2].ParameterType);
-                for (var i = 3; i < ps.Length; i++)
-                {
-                    args[i] = ps[i].ParameterType.IsClass
-                        ? null
-                        : (ps[i].ParameterType.IsValueType ? Activator.CreateInstance(ps[i].ParameterType) : null);
-                }
-
-                mapPoint = ctor.Invoke(args);
-                return mapPoint != null;
-            }
-            catch
-            {
-                // next ctor
+                preferred = ctor;
+                break;
             }
         }
 
-        return false;
+        if (preferred != null)
+        {
+            try
+            {
+                mapPoint = preferred.Invoke(new object[] { (ushort)mapIndex, (ushort)x, (ushort)y, null });
+            }
+            catch (Exception ex)
+            {
+                WriteLog("TryMakeNavMapPoint ctor EX: " + RootMessage(ex));
+            }
+        }
+
+        if (mapPoint == null)
+        {
+            foreach (var ctor in t.GetConstructors(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
+            {
+                var ps = ctor.GetParameters();
+                if (ps.Length < 3)
+                {
+                    continue;
+                }
+
+                try
+                {
+                    var args = new object[ps.Length];
+                    args[0] = Convert.ChangeType(mapIndex, ps[0].ParameterType);
+                    args[1] = Convert.ChangeType(x, ps[1].ParameterType);
+                    args[2] = Convert.ChangeType(y, ps[2].ParameterType);
+                    for (var i = 3; i < ps.Length; i++)
+                    {
+                        args[i] = ps[i].ParameterType.IsClass
+                            ? null
+                            : (ps[i].ParameterType.IsValueType ? Activator.CreateInstance(ps[i].ParameterType) : null);
+                    }
+
+                    mapPoint = ctor.Invoke(args);
+                    if (mapPoint != null)
+                    {
+                        break;
+                    }
+                }
+                catch
+                {
+                    // next ctor
+                }
+            }
+        }
+
+        if (mapPoint == null)
+        {
+            return false;
+        }
+
+        try
+        {
+            SetMember(mapPoint, "mapIndex", mapIndex);
+            SetMember(mapPoint, "x", (ushort)x);
+            SetMember(mapPoint, "y", (ushort)y);
+        }
+        catch
+        {
+            // ignore
+        }
+
+        return true;
     }
 
     private static bool InvokeNavWithMapPoint(object target, string methodName, object mapPoint)
@@ -6577,6 +7307,7 @@ public static partial class SeqChapterTestUi
         _escortBattleStatusText = null;
         _dojoRunTargetLayerInput = null;
         _dojoHellFloorInput = null;
+        _petComposeMaxLevelInput = null;
         if (_appearAnimInputs != null)
         {
             for (var i = 0; i < _appearAnimInputs.Length; i++)
@@ -6679,16 +7410,24 @@ public static partial class SeqChapterTestUi
             var recLab = CreateUiChild(recBtn, "L", rtType);
             StretchFull(RequireRect(recLab, "drrl"));
             var recText = AddText(recLab);
-            SetText(recText, (_dojoRosterOn ? "● " : "○ ") + "记录百人怪物组（默认开，傻瓜包不带）", 14);
+            SetText(recText, (_dojoRosterOn ? "● " : "○ ") + "记录百人怪物组（含AI学习·默认关，傻瓜包不带）", 14);
             BindButton(recBtn, recImg, () =>
             {
                 _dojoRosterOn = !_dojoRosterOn;
-                SetText(recText, (_dojoRosterOn ? "● " : "○ ") + "记录百人怪物组（默认开，傻瓜包不带）", 14);
-                Tip(_dojoRosterOn ? "百人记录：开" : "百人记录：关");
+                SetText(recText, (_dojoRosterOn ? "● " : "○ ") + "记录百人怪物组（含AI学习·默认关，傻瓜包不带）", 14);
+                Tip(_dojoRosterOn
+                    ? "百人记录已开启：怪物组与AI学习"
+                    : "百人记录已关闭");
                 WriteLog("dojo-roster enabled=" + _dojoRosterOn);
                 if (_dojoRosterOn)
                 {
                     EnsureDojoRosterLoaded();
+                    WriteAiLearnLog("百人记录已开启");
+                }
+                else
+                {
+                    ResetAiLearnBout();
+                    WriteAiLearnLog("百人记录已关闭");
                 }
             });
             y -= 48f;
@@ -6710,26 +7449,20 @@ public static partial class SeqChapterTestUi
             _bodyRoot, rtType, "DojoHellFloor",
             80f, y, 100f, 32f,
             _dojoHellFloorStr, "2");
-        y -= 48f;
+        y -= 44f;
 
-        var petBtn = CreateUiChild(_bodyRoot, "DojoHighestPet", rtType);
-        SetAnchoredTop(RequireRect(petBtn, "djhp"), 0f, y, 540f, 36f);
-        var petImg = AddComp(petBtn, "UnityEngine.UI.Image");
-        SetColor(petImg, 0.20f, 0.26f, 0.22f, 1f);
-        var petLab = CreateUiChild(petBtn, "L", rtType);
-        StretchFull(RequireRect(petLab, "djhpl"));
-        var petText = AddText(petLab);
-        SetText(petText, (_dojoAutoHighestBattlePet ? "● " : "○ ") + "百人自动设置最高级出战宠物（默认关）", 14);
-        BindButton(petBtn, petImg, () =>
-        {
-            _dojoAutoHighestBattlePet = !_dojoAutoHighestBattlePet;
-            SetText(petText, (_dojoAutoHighestBattlePet ? "● " : "○ ") + "百人自动设置最高级出战宠物（默认关）", 14);
-            Tip(_dojoAutoHighestBattlePet
-                ? "百人出战宠：开（每轮先检查，已是最高级则不改）"
-                : "百人出战宠：关");
-            WriteLog("dojo-pet autoHighest=" + _dojoAutoHighestBattlePet);
-        });
-        y -= 48f;
+        var petLvLab = CreateUiChild(_bodyRoot, "PetComposeMaxLab", rtType);
+        SetAnchoredTop(RequireRect(petLvLab, "pcml"), -120f, y, 200f, 28f);
+        SetText(AddText(petLvLab), "宠装合成最高级", 13);
+        _petComposeMaxLevelInput = CreateInputField(
+            _bodyRoot, rtType, "PetComposeMaxLevel",
+            80f, y, 100f, 32f,
+            _petComposeMaxLevelStr, "3");
+        y -= 28f;
+        var petLvHint = CreateUiChild(_bodyRoot, "PetComposeMaxHint", rtType);
+        SetAnchoredTop(RequireRect(petLvHint, "pcmh"), 0f, y, 540f, 22f);
+        SetText(AddText(petLvHint), "2到5。默认3：做到三级为止，不会合成四级。", 12);
+        y -= 36f;
 
         EnsureRelicNpcRecordLoaded();
         var relicRecBtn = CreateUiChild(_bodyRoot, "RelicNpcRecord", rtType);
@@ -6856,7 +7589,11 @@ public static partial class SeqChapterTestUi
         if (BattleModeShowsSkipAnim(_battleMode))
         {
             AddSkipBattleAnimToggleRow(rtType, ref y);
-            AddSingleToAoeToggleRow(rtType, ref y);
+            if (SingleToAoeUiVisible())
+            {
+                AddSingleToAoeToggleRow(rtType, ref y);
+            }
+
             AddBattleAssistToggleRow(rtType, ref y);
         }
 
@@ -6864,12 +7601,7 @@ public static partial class SeqChapterTestUi
         {
             AddEscortBattleFoodModeRow(rtType, ref y);
             AddEscortBattleHpToggleRow(rtType, ref y);
-        }
-
-        if (_battleMode == ModeEscortBattle
-            && FeatureAvailable("SeqChapterAreaExtract", "hotfixdata/SeqChapterAreaExtract.dll.bytes"))
-        {
-            AddAreaExtractToggleRow(rtType, ref y);
+            AddEscortBattleSideJobRow(rtType, ref y);
         }
 
         if (_battleMode == ModeEscortBattle)
@@ -7078,6 +7810,329 @@ public static partial class SeqChapterTestUi
         }
     }
 
+    /// <summary>
+    /// 中控「一键换线」。线路名单按 LineId 排序后，lineNo=1 是第 1 条。
+    /// 没有这条线就失败。不进脚本切页，只给中控用。
+    /// 成功以「已」开头。
+    /// </summary>
+    public static string TrySwitchLineFromControl(int lineNo)
+    {
+        if (lineNo < 1)
+        {
+            SetControlResult(false, "线路无效");
+            return "线路无效";
+        }
+
+        try
+        {
+            var role = GetManagerInstance("RoleManager");
+            var info = role == null ? null : (GetProp(role, "OnLineInfo") ?? GetMember(role, "OnLineInfo"));
+            if (info == null)
+            {
+                SetControlResult(false, "读不到线路");
+                return "读不到线路";
+            }
+
+            var cur = Convert.ToInt32(GetProp(info, "LineId") ?? GetMember(info, "LineId") ?? -1);
+            var linesObj = GetProp(info, "LineInfos") ?? GetMember(info, "LineInfos");
+            var list = linesObj as System.Collections.IList;
+            if (list == null || list.Count == 0)
+            {
+                SetControlResult(false, "读不到线路");
+                return "读不到线路";
+            }
+
+            var ids = new System.Collections.Generic.List<int>();
+            foreach (var line in list)
+            {
+                if (line == null)
+                {
+                    continue;
+                }
+
+                var id = Convert.ToInt32(GetProp(line, "LineId") ?? GetMember(line, "LineId") ?? -1);
+                if (id > 0)
+                {
+                    ids.Add(id);
+                }
+            }
+
+            ids.Sort();
+            if (lineNo > ids.Count)
+            {
+                var missing = "没有" + lineNo + "线";
+                SetControlResult(false, missing);
+                Tip("换线失败：" + missing);
+                return missing;
+            }
+
+            var target = ids[lineNo - 1];
+            if (target == cur)
+            {
+                var stay = "已在" + lineNo + "线";
+                SetControlResult(true, stay);
+                Tip(stay);
+                return stay;
+            }
+
+            var uid = Convert.ToString(GetStaticMember("PlayerDataHolder", "MainPlayerUid") ?? "");
+            if (string.IsNullOrEmpty(uid))
+            {
+                uid = GetCaptainUid();
+            }
+
+            if (string.IsNullOrEmpty(uid))
+            {
+                SetControlResult(false, "没有角色");
+                return "没有角色";
+            }
+
+            var send = role.GetType().GetMethod(
+                "SendSwitchServer",
+                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
+                null,
+                new[] { typeof(string), typeof(int) },
+                null);
+            if (send == null)
+            {
+                SetControlResult(false, "切线方法缺失");
+                return "切线方法缺失";
+            }
+
+            send.Invoke(role, new object[] { uid, target });
+            var ok = "已换到" + lineNo + "线";
+            WriteLog("switch-line no=" + lineNo + " id=" + target + " from=" + cur);
+            Tip(ok);
+            SetControlResult(true, ok);
+            return ok;
+        }
+        catch (Exception ex)
+        {
+            var note = "换线失败: " + RootMessage(ex);
+            WriteLog("switch-line EX " + RootMessage(ex));
+            SetControlResult(false, note);
+            Tip(note);
+            return note;
+        }
+    }
+
+    /// <summary>
+    /// 中控「护航」读主号任务列表。不进脚本切页。
+    /// 成功以「已列出」开头，后面每行：任务号、状态、标题。
+    /// </summary>
+    public static string TryListEscortTasksFromControl()
+    {
+        try
+        {
+            RefreshEscortCandidates();
+            if (_escortCandidates.Count == 0)
+            {
+                SetControlResult(false, "没有任务");
+                Tip("护航：没有可列出的任务");
+                return "没有任务";
+            }
+
+            var sb = new StringBuilder();
+            sb.Append("已列出");
+            for (var i = 0; i < _escortCandidates.Count; i++)
+            {
+                var c = _escortCandidates[i];
+                var title = (c.Title ?? "").Replace('\t', ' ').Replace('\r', ' ').Replace('\n', ' ');
+                var status = (c.Status ?? "").Replace('\t', ' ').Replace('\r', ' ').Replace('\n', ' ');
+                sb.Append('\n').Append(c.Id).Append('\t').Append(status).Append('\t').Append(title);
+            }
+
+            var note = "已列出 " + _escortCandidates.Count + " 条";
+            SetControlResult(true, note);
+            Tip("护航：" + note);
+            return sb.ToString();
+        }
+        catch (Exception ex)
+        {
+            var note = "读任务失败: " + RootMessage(ex);
+            SetControlResult(false, note);
+            return note;
+        }
+    }
+
+    /// <summary>
+    /// 中控按主号选出的任务号，在本窗口主号上尝试入队并开始。
+    /// 已在护航、任务不存在或已结束，只返回本窗口结果，不清别人的队列。
+    /// 成功以「已启动」开头。
+    /// </summary>
+    public static string TryStartEscortFromControl(string idsCsv)
+    {
+        if (_brownActive)
+        {
+            SetControlResult(false, "请先停大布朗");
+            return "请先停大布朗";
+        }
+
+        if (_petSplitActive)
+        {
+            SetControlResult(false, "请先停分宠");
+            return "请先停分宠";
+        }
+
+        if (_hangNavActive)
+        {
+            SetControlResult(false, "请先停挂机与传送");
+            return "请先停挂机与传送";
+        }
+
+        if (_sellStoneActive)
+        {
+            SetControlResult(false, "请先停无月卡卖石头");
+            return "请先停无月卡卖石头";
+        }
+
+        if (_escortActive)
+        {
+            var stay = _escortPaused
+                ? "已暂停护航 #" + _escortMissionId
+                : "已在护航 #" + _escortMissionId + " " + (_escortMissionTitle ?? "");
+            SetControlResult(false, stay.Trim());
+            Tip("护航：" + stay.Trim());
+            return stay.Trim();
+        }
+
+        var ids = new List<int>();
+        var raw = idsCsv ?? "";
+        foreach (var part in raw.Split(new[] { ',', '，', ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries))
+        {
+            int id;
+            if (int.TryParse(part.Trim(), out id) && id > 0 && !ids.Contains(id))
+            {
+                ids.Add(id);
+            }
+        }
+
+        if (ids.Count == 0)
+        {
+            SetControlResult(false, "没有任务号");
+            return "没有任务号";
+        }
+
+        try
+        {
+            _escortQueue.Clear();
+            _escortQueueIndex = -1;
+            var skipped = new List<string>();
+            for (var i = 0; i < ids.Count; i++)
+            {
+                var id = ids[i];
+                var mission = GetMissionDataById(id);
+                if (mission == null)
+                {
+                    skipped.Add("#" + id + " 找不到");
+                    continue;
+                }
+
+                var status = Convert.ToString(GetMember(mission, "taskstatus") ?? "") ?? "";
+                if (status.EndsWith("Ended", StringComparison.Ordinal) || status == "2")
+                {
+                    skipped.Add("#" + id + " 已结束");
+                    continue;
+                }
+
+                var title = Convert.ToString(GetMember(mission, "title") ?? "") ?? ("#" + id);
+                _escortQueue.Add(new EscortCandidate
+                {
+                    Id = id,
+                    Title = title,
+                    Status = "排队"
+                });
+            }
+
+            if (_escortQueue.Count == 0)
+            {
+                var fail = "无法护航：" + string.Join("，", skipped.ToArray());
+                SetControlResult(false, fail);
+                Tip("护航：" + fail);
+                return fail;
+            }
+
+            _escortPicking = false;
+            _escortActive = true;
+            _escortPaused = false;
+            _escortPauseReason = "";
+            _escortLastDiag = "";
+            StopEscortAlertRing();
+            _escortQueueIndex = 0;
+            _escortBetweenTasksWaitMs = 0;
+            _escortAwaitingReadyMs = 0;
+            _escortFinishWaitMs = 0;
+            _escortRecoverAttempts = 0;
+            ResetEscortStuckState();
+            _escortLastFloor = int.MinValue;
+            _dialogueAutoClicks = 0;
+            _prevRunTaskId = GetRunTaskId();
+            EnsureOnlineAttackModeRandom();
+            BeginEscortAtIndex(0, "control-start");
+            if (_visible && _tab == TabEscort)
+            {
+                try
+                {
+                    RebuildEscortTab();
+                }
+                catch
+                {
+                    // ignore
+                }
+            }
+
+            var ok = "已启动 " + _escortQueue.Count + " 项";
+            if (skipped.Count > 0)
+            {
+                ok += "，跳过 " + string.Join("，", skipped.ToArray());
+            }
+
+            WriteLog("escort control start " + ok);
+            Tip("任务护航：" + ok);
+            SetControlResult(true, ok);
+            return ok;
+        }
+        catch (Exception ex)
+        {
+            var note = "护航失败: " + RootMessage(ex);
+            WriteLog("escort control EX " + RootMessage(ex));
+            try
+            {
+                CancelEscort(true, "中控启动失败");
+            }
+            catch
+            {
+                // ignore
+            }
+
+            SetControlResult(false, note);
+            Tip(note);
+            return note;
+        }
+    }
+
+    /// <summary>中控停止本窗口队列护航。成功以「已停止」开头。</summary>
+    public static string TryStopEscortFromControl()
+    {
+        try
+        {
+            if (_escortActive || _escortQueue.Count > 0)
+            {
+                CancelEscort(true, "中控已停止护航");
+            }
+
+            SetControlResult(true, "已停止");
+            Tip("任务护航：已停止");
+            return "已停止";
+        }
+        catch (Exception ex)
+        {
+            var note = "停止失败: " + RootMessage(ex);
+            SetControlResult(false, note);
+            return note;
+        }
+    }
+
     // ----- 中控：开始遇敌 / 停止遇敌（无脚本页入口） -----
     private const long StopEncounterTimeoutMs = 120000;
     private const long StopEncounterRetryMs = 1500;
@@ -7085,6 +8140,39 @@ public static partial class SeqChapterTestUi
     private static long _stopEncounterSinceMs;
     private static long _stopEncounterLastSendMs;
     private static string _stopEncounterNote = "";
+
+    /// <summary>中控「一键护航战斗」：只切到护航战斗模式，不开遇敌。compose 为真时打开每 100 场宠装自动合成。</summary>
+    public static string TryStartEscortBattleFromControl(bool compose)
+    {
+        if (_battleMode != ModeEscortBattle)
+        {
+            SelectBattleMode(ModeEscortBattle);
+        }
+
+        if (_battleMode != ModeEscortBattle)
+        {
+            SetControlResult(false, "切换护航战斗失败");
+            return "切换护航战斗失败";
+        }
+
+        var wasCompose = _escortBattleComposeOn;
+        _escortBattleComposeOn = compose;
+        if (compose)
+        {
+            _escortBattleExtractOn = false;
+        }
+
+        if (wasCompose != compose)
+        {
+            Tip(compose ? "宠装自动合成已开启（每100场）" : "宠装自动合成已关闭");
+            RefreshEscortBattleSideJobUi();
+        }
+
+        var msg = compose ? "已切换护航战斗，宠装自动合成开" : "已切换护航战斗";
+        SetControlResult(true, msg);
+        WriteLog("escort-battle mode from control compose=" + compose);
+        return msg;
+    }
 
     /// <summary>
     /// 中控「开始遇敌」：切护航战斗模式（顺带开自动战斗）并开遇敌。
@@ -7643,8 +8731,8 @@ public static partial class SeqChapterTestUi
         return _skipAnimHoldForFirstSelect;
     }
 
-    /// <summary>当前门闸应等待的额外毫秒：首回合/每回合分开；与石化 3s 取较大。</summary>
-    private static long GetSkipAnimHoldNeedMs(bool menuNon)
+    /// <summary>当前门闸应等待的额外毫秒：首回合/每回合分开；石化或被偷袭与 3s 取较大。</summary>
+    private static long GetSkipAnimHoldNeedMs(bool slowRound)
     {
         CaptureSkipAnimDelayInputsFromUi();
         var extraSec = _skipAnimHoldForFirstSelect
@@ -7656,15 +8744,14 @@ public static partial class SeqChapterTestUi
             extraMs = 0;
         }
 
-        return menuNon ? Math.Max(extraMs, SkipAnimMenuNonHoldMs) : extraMs;
+        return slowRound ? Math.Max(extraMs, SkipAnimMenuNonHoldMs) : extraMs;
     }
 
     private static void TickEscortBattle()
     {
-        var inBattle = IsInBattleNow();
         if (_battleMode != ModeEscortBattle)
         {
-            _escortBattlePrevInBattle = inBattle;
+            _escortBattlePrevInBattle = false;
             if (_escortBattleBusy)
             {
                 AbortEscortBattle("模式已关");
@@ -7673,12 +8760,18 @@ public static partial class SeqChapterTestUi
             return;
         }
 
+        var inBattle = IsInBattleNow();
+
         MaybeRefreshEscortBattleTitle();
 
         if (_escortBattleBusy)
         {
             var nowBusy = NowMs();
-            if (_escortBattlePhase >= 10)
+            if (_escortBattlePhase >= 12)
+            {
+                TickEscortBattleCompose(nowBusy);
+            }
+            else if (_escortBattlePhase >= 10)
             {
                 TickEscortBattleExtract(nowBusy);
             }
@@ -7767,6 +8860,7 @@ public static partial class SeqChapterTestUi
                  + " item=" + EscortBattleMpItemId
                  + " fights=" + _escortBattleFightCount
                  + " extract=" + _escortBattleExtractOn
+                 + " compose=" + _escortBattleComposeOn
                  + " team=" + teamNum);
         UpdateEscortBattleTitlePools(hp, mp);
         if (_escortBattleExtractOn)
@@ -7780,7 +8874,19 @@ public static partial class SeqChapterTestUi
             RefreshTitleFromFeature();
         }
 
+        if (_escortBattleComposeOn)
+        {
+            _escortBattleComposeCount++;
+            if (_escortBattleComposeCount > EscortBattleComposeEvery)
+            {
+                _escortBattleComposeCount = EscortBattleComposeEvery;
+            }
+
+            RefreshTitleFromFeature();
+        }
+
         var needExtract = _escortBattleExtractOn && _escortBattleFightCount >= EscortBattleExtractEvery;
+        var needCompose = _escortBattleComposeOn && _escortBattleComposeCount >= EscortBattleComposeEvery;
         var needHp = _escortBattleHpOn && hp >= 0 && hp < EscortBattleHpLow;
         var needMp = mp >= 0 && mp < EscortBattleMpLow;
         _escortBattlePendingHp = false;
@@ -7789,6 +8895,7 @@ public static partial class SeqChapterTestUi
         if (needHp || needMp)
         {
             _escortBattleExtractAfterRefill = needExtract;
+            _escortBattleComposeAfterRefill = needCompose && !needExtract;
             if (needHp && needMp)
             {
                 _escortBattlePendingMp = true;
@@ -7808,21 +8915,34 @@ public static partial class SeqChapterTestUi
             _escortBattleResumeHang = GetEncounterStatus() != 0;
             BeginEscortBattleExtract();
         }
+        else if (needCompose)
+        {
+            _escortBattleResumeHang = GetEncounterStatus() != 0;
+            BeginEscortBattleCompose();
+        }
         else
         {
             var note = _escortBattleHpOn
                 ? ("血池 " + hp + " 魔池 " + mp + "，未补")
                 : ("魔池 " + mp + "，未补魔");
-            SetEscortBattleNote(note
-                                + (_escortBattleExtractOn
-                                    ? ("  采集" + _escortBattleFightCount + "/" + EscortBattleExtractEvery)
-                                    : ""));
+            if (_escortBattleExtractOn)
+            {
+                note += "  采集" + _escortBattleFightCount + "/" + EscortBattleExtractEvery;
+            }
+
+            if (_escortBattleComposeOn)
+            {
+                note += "  宠装" + _escortBattleComposeCount + "/" + EscortBattleComposeEvery;
+            }
+
+            SetEscortBattleNote(note);
         }
     }
 
     private static void BeginEscortBattleRefill(string uid, int pond, int kind)
     {
         _escortBattleRefillKind = kind == EscortRefillHp ? EscortRefillHp : EscortRefillMp;
+        _escortBattleMpPickId = 0;
         _escortBattleResumeHang = GetEncounterStatus() != 0 || _escortBattleResumeHang;
         _escortBattleBusy = true;
         _escortBattlePhase = 1;
@@ -7872,6 +8992,19 @@ public static partial class SeqChapterTestUi
             if (now - _escortBattleWaitMs < 400)
             {
                 return;
+            }
+
+            if (EscortBattlePotMayUseRice() && _escortBattleMpPickId <= 0)
+            {
+                var riceBag = CountBagItemById(uid, EscortBattleMpRiceId);
+                if (riceBag >= useNum)
+                {
+                    _escortBattleMpPickId = EscortBattleMpRiceId;
+                    WriteLog("escort-battle use 15210 bag=" + riceBag);
+                }
+
+                refillId = _escortBattleMpPickId > 0 ? _escortBattleMpPickId : EscortBattleMpRiceId;
+                refillName = EscortBattleItemNameFor(refillId);
             }
 
             var bag = CountBagItemById(uid, refillId);
@@ -7928,6 +9061,41 @@ public static partial class SeqChapterTestUi
             {
                 SetEscortBattleNote("等超银回包… " + (waited / 1000) + "s");
                 return;
+            }
+
+            if (EscortBattlePotMayUseRice() && _escortBattleMpPickId <= 0)
+            {
+                int potIndex;
+                int potPile;
+                int riceIndex;
+                int ricePile;
+                FindEscortBankPile(update, EscortBattleMpPotId, out potIndex, out potPile);
+                FindEscortBankPile(update, EscortBattleMpRiceId, out riceIndex, out ricePile);
+                var potBag = CountBagItemById(uid, EscortBattleMpPotId);
+                var riceBag = CountBagItemById(uid, EscortBattleMpRiceId);
+                var potNeed = useNum - potBag;
+                var riceNeed = useNum - riceBag;
+                if (riceNeed < 1 || (riceIndex >= 0 && ricePile >= riceNeed))
+                {
+                    _escortBattleMpPickId = EscortBattleMpRiceId;
+                    WriteLog("escort-battle use 15210 bag=" + riceBag + " bank=" + ricePile);
+                }
+                else if (potNeed < 1 || (potIndex >= 0 && potPile >= potNeed))
+                {
+                    _escortBattleMpPickId = EscortBattleMpPotId;
+                    WriteLog("escort-battle 15210 short bag=" + riceBag + " bank=" + ricePile
+                             + ", use 15211 bag=" + potBag + " bank=" + potPile);
+                }
+                else
+                {
+                    FailEscortBattleRefill("超银饭团(" + EscortBattleMpRiceId + ")不足，仓" + ricePile
+                                           + " 包" + riceBag + "；锅子(" + EscortBattleMpPotId + ")仓"
+                                           + potPile + " 包" + potBag + " 需" + useNum);
+                    return;
+                }
+
+                refillId = CurrentEscortRefillItemId();
+                refillName = EscortBattleItemNameFor(refillId);
             }
 
             var bankIndex = -1;
@@ -8026,6 +9194,7 @@ public static partial class SeqChapterTestUi
 
             _escortBattlePhase = 6;
             _escortBattleWaitMs = now;
+            _hpMpPanelCloseAtMs = 0;
             SetEscortBattleNote("已发" + useType + " " + refillName
                                 + "(" + refillId + ")×" + useNum);
             Tip(useType + " " + refillName + "×" + useNum);
@@ -8039,6 +9208,19 @@ public static partial class SeqChapterTestUi
                 return;
             }
 
+            if (_hpMpPanelCloseAtMs == 0)
+            {
+                TryDismissHpMpAddPanel();
+                _hpMpPanelCloseAtMs = now;
+                SetEscortBattleNote("补完，关储备");
+                return;
+            }
+
+            if (now - _hpMpPanelCloseAtMs < 800)
+            {
+                return;
+            }
+
             FinishEscortBattleRefillOk();
         }
     }
@@ -8047,7 +9229,9 @@ public static partial class SeqChapterTestUi
     {
         var uid = GetMainPlayerUidSafe();
         TryDismissItemBankAfterStore(uid);
+        TryDismissHpMpAddPanel();
         var kind = _escortBattleRefillKind;
+        _escortBattleMpPickId = 0;
         var hp = ReadHpPond(uid);
         var mp = ReadMpPond(uid);
         UpdateEscortBattleTitlePools(hp, mp);
@@ -8081,6 +9265,13 @@ public static partial class SeqChapterTestUi
             return;
         }
 
+        if (_escortBattleComposeAfterRefill)
+        {
+            _escortBattleComposeAfterRefill = false;
+            BeginEscortBattleCompose();
+            return;
+        }
+
         if (_escortBattleResumeHang)
         {
             TrySendLocalAutoBattle("开始挂机");
@@ -8097,7 +9288,9 @@ public static partial class SeqChapterTestUi
             TryDismissItemBankAfterStore(uid);
         }
 
+        TryDismissHpMpAddPanel();
         var chainMp = _escortBattleRefillKind == EscortRefillHp && _escortBattlePendingMp;
+        _escortBattleMpPickId = 0;
         _escortBattlePendingHp = false;
         _escortBattlePendingMp = false;
         if (chainMp && !string.IsNullOrEmpty(uid))
@@ -8115,6 +9308,7 @@ public static partial class SeqChapterTestUi
         Tip("补池失败：" + reason);
         WriteLog("escort-battle fail " + reason);
         _escortBattleExtractAfterRefill = false;
+        _escortBattleComposeAfterRefill = false;
     }
 
     private static void BeginEscortBattleExtract()
@@ -8200,6 +9394,101 @@ public static partial class SeqChapterTestUi
         _escortBattleResumeHang = false;
     }
 
+    private static void BeginEscortBattleCompose()
+    {
+        _escortBattleComposeAfterRefill = false;
+        _escortBattleBusy = true;
+        _escortBattlePhase = 12;
+        _escortBattleWaitMs = NowMs();
+        TrySendLocalAutoBattle("停止挂机");
+        SetEscortBattleNote("满" + EscortBattleComposeEvery + "场，暂停合成宠装…");
+        Tip("护航战斗：满" + EscortBattleComposeEvery + "场，暂停合成宠装");
+        WriteLog("escort-battle compose start fights=" + _escortBattleComposeCount);
+    }
+
+    private static void TickEscortBattleCompose(long now)
+    {
+        if (IsInBattleNow())
+        {
+            return;
+        }
+
+        if (_escortBattlePhase == 12)
+        {
+            if (now - _escortBattleWaitMs < 400)
+            {
+                return;
+            }
+
+            if (!_petComposeActive)
+            {
+                StartPetEquipCompose();
+            }
+
+            if (!_petComposeActive)
+            {
+                FinishEscortBattleCompose("宠装合成未启动，继续战斗");
+                return;
+            }
+
+            _escortBattlePhase = 13;
+            _escortBattleWaitMs = now;
+            SetEscortBattleNote("正在合成宠装…");
+            return;
+        }
+
+        if (_escortBattlePhase != 13)
+        {
+            return;
+        }
+
+        var waited = now - _escortBattleWaitMs;
+        if (waited > 600000)
+        {
+            if (_petComposeActive)
+            {
+                StopPetEquipCompose("护航战斗等待超时");
+            }
+
+            FinishEscortBattleCompose("宠装合成超时，继续战斗");
+            return;
+        }
+
+        if (_petComposeActive)
+        {
+            SetEscortBattleNote("正在合成宠装… " + (waited / 1000) + "s");
+            return;
+        }
+
+        FinishEscortBattleCompose("宠装合成结束，继续战斗");
+    }
+
+    private static void FinishEscortBattleCompose(string note)
+    {
+        _escortBattleBusy = false;
+        _escortBattlePhase = 0;
+        _escortBattleComposeCount = 0;
+        _escortBattleComposeAfterRefill = false;
+        SetEscortBattleNote(note + "  宠装0/" + EscortBattleComposeEvery);
+        Tip(note);
+        WriteLog("escort-battle compose done " + note);
+        try
+        {
+            RefreshTitleFromFeature();
+        }
+        catch
+        {
+            // ignore
+        }
+
+        if (_escortBattleResumeHang)
+        {
+            TrySendLocalAutoBattle("开始挂机");
+        }
+
+        _escortBattleResumeHang = false;
+    }
+
     private static bool TryStartAreaExtractNow()
     {
         try
@@ -8223,6 +9512,62 @@ public static partial class SeqChapterTestUi
         catch (Exception ex)
         {
             WriteLog("escort-battle ExtractNow EX " + RootMessage(ex));
+            return false;
+        }
+    }
+
+    /// <summary>中控一键采集提取：全部取出，只一轮。</summary>
+    private static bool TryStartAreaExtractAllOnce()
+    {
+        try
+        {
+            var t = EnsureFeatureType("SeqChapterAreaExtract", "hotfixdata/SeqChapterAreaExtract.dll.bytes");
+            var m = t?.GetMethod(
+                "ExtractAllOnceFromUi",
+                BindingFlags.Public | BindingFlags.Static,
+                null,
+                Type.EmptyTypes,
+                null);
+            if (m == null)
+            {
+                WriteLog("area extract ExtractAllOnceFromUi miss");
+                return false;
+            }
+
+            m.Invoke(null, null);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            WriteLog("area extract once EX " + RootMessage(ex));
+            return false;
+        }
+    }
+
+    /// <summary>中控一键采集删除：全部删除，只一轮。</summary>
+    private static bool TryStartAreaDeleteAllOnce()
+    {
+        try
+        {
+            var t = EnsureFeatureType("SeqChapterAreaExtract", "hotfixdata/SeqChapterAreaExtract.dll.bytes");
+            var m = t?.GetMethod(
+                "DeleteAllOnceFromUi",
+                BindingFlags.Public | BindingFlags.Static,
+                null,
+                Type.EmptyTypes,
+                null);
+            if (m == null)
+            {
+                WriteLog("area delete DeleteAllOnceFromUi miss");
+                return false;
+            }
+
+            m.Invoke(null, null);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            WriteLog("area delete once EX " + RootMessage(ex));
             return false;
         }
     }
@@ -8255,12 +9600,19 @@ public static partial class SeqChapterTestUi
 
         var uid = GetMainPlayerUidSafe();
         TryDismissItemBankAfterStore(uid);
+        if (_escortBattlePhase >= 12 && _petComposeActive)
+        {
+            StopPetEquipCompose("护航战斗取消");
+        }
+
         _escortBattleBusy = false;
         _escortBattlePhase = 0;
         _escortBattleResumeHang = false;
         _escortBattleExtractAfterRefill = false;
+        _escortBattleComposeAfterRefill = false;
         _escortBattlePendingHp = false;
         _escortBattlePendingMp = false;
+        _escortBattleMpPickId = 0;
         _escortBattleExitAtMs = 0;
         SetEscortBattleNote("已取消：" + reason);
         WriteLog("escort-battle abort " + reason);
@@ -8417,7 +9769,47 @@ public static partial class SeqChapterTestUi
 
     private static int CurrentEscortRefillItemId()
     {
-        return _escortBattleRefillKind == EscortRefillHp ? EscortBattleHpItemId : EscortBattleMpItemId;
+        if (_escortBattleRefillKind == EscortRefillHp)
+        {
+            return EscortBattleHpItemId;
+        }
+
+        return _escortBattleMpPickId > 0 ? _escortBattleMpPickId : EscortBattleMpItemId;
+    }
+
+    private static bool EscortBattlePotMayUseRice()
+    {
+        return _escortBattleRefillKind != EscortRefillHp
+               && _escortBattleFoodMode == EscortBattleFoodPot;
+    }
+
+    private static void FindEscortBankPile(IList update, int itemId, out int bankIndex, out int pile)
+    {
+        bankIndex = -1;
+        pile = 0;
+        if (update == null || itemId <= 0)
+        {
+            return;
+        }
+
+        for (var i = 0; i < update.Count; i++)
+        {
+            var row = update[i];
+            if (row == null)
+            {
+                continue;
+            }
+
+            var id = Convert.ToInt32(GetMember(row, "Itemid") ?? GetProp(row, "Itemid") ?? 0);
+            if (id != itemId)
+            {
+                continue;
+            }
+
+            bankIndex = Convert.ToInt32(GetMember(row, "Index") ?? GetProp(row, "Index") ?? -1);
+            pile = Convert.ToInt32(GetMember(row, "Pile") ?? GetProp(row, "Pile") ?? 0);
+            return;
+        }
     }
 
     private static int CurrentEscortRefillUseNum()
@@ -8487,7 +9879,7 @@ public static partial class SeqChapterTestUi
 
     /// <summary>
     /// 跳过动画：见到播放队列立刻清掉并 Stop。CHAR 先暂存，等 PLAYER 入队；
-    /// 再按「首回合/每回合额外延迟」等待（石化等 MENU_NON 时与官方 3 秒取较大），避免立刻发 N 丢回合。
+    /// 再按「首回合/每回合额外延迟」等待（石化或被偷袭时与官方 3 秒取较大），避免立刻发 N 丢回合。
     /// </summary>
     private static void TickSkipBattleAnim()
     {
@@ -8893,8 +10285,9 @@ public static partial class SeqChapterTestUi
         var elapsed = _skipAnimHoldSinceMs > 0 ? now - _skipAnimHoldSinceMs : 0;
         var acctQ = GetBattleAccountQueueCount();
         var menuNon = FirstPendingPlayerMenuNon();
-        var needMs = GetSkipAnimHoldNeedMs(menuNon);
-        // 与改延迟前一致：必须等 PLAYER 入队，且满足 needMs（额外延迟 / 石化 3s）
+        var ambush = FirstPendingEnemySurprisal();
+        var needMs = GetSkipAnimHoldNeedMs(menuNon || ambush);
+        // 与改延迟前一致：必须等 PLAYER 入队，且满足 needMs（额外延迟 / 石化或被偷袭 3s）
         // 注意：不要在 AllEnd+acctQ=0 时丢弃 hold 中的 CHAR——那是 NextRound WaitUntil 在等的包。
         var ready = acctQ > 0 && elapsed >= needMs;
         if (!ready && elapsed < SkipAnimHoldMaxMs)
@@ -8903,10 +10296,13 @@ public static partial class SeqChapterTestUi
         }
 
         var reason = ready
-            ? (menuNon ? "menu-non-or-extra" : (needMs > 0 ? "extra-waited" : "player-ready"))
+            ? ((menuNon || ambush)
+                ? (ambush && !menuNon ? "ambush" : "menu-non-or-extra")
+                : (needMs > 0 ? "extra-waited" : "player-ready"))
             : "hold-max";
         ReleaseHeldBattleChars(reason + " elapsed=" + elapsed + "ms need=" + needMs
                                + "ms acctQ=" + acctQ + " menuNon=" + menuNon
+                               + " ambush=" + ambush
                                + " firstRound=" + IsSkipAnimFirstBattleRound());
     }
 
@@ -8959,6 +10355,17 @@ public static partial class SeqChapterTestUi
     /// <summary>下一拍将选的首号是否 PLAYER_MENU_NON（来自已入队的 PLAYER，不看当前 BPFlag）。</summary>
     private static bool FirstPendingPlayerMenuNon()
     {
+        return FirstPendingHasBpFlag(BpFlagPlayerMenuNon);
+    }
+
+    /// <summary>下一拍首号是否被偷袭（BP_FLAG.ENEMY_SURPRISAL）。</summary>
+    private static bool FirstPendingEnemySurprisal()
+    {
+        return FirstPendingHasBpFlag(BpFlagEnemySurprisal);
+    }
+
+    private static bool FirstPendingHasBpFlag(int flag)
+    {
         try
         {
             var list = GetStaticMember("BattleDataHolder", "AcountList") as IList;
@@ -8988,7 +10395,7 @@ public static partial class SeqChapterTestUi
                 return false;
             }
 
-            return HasBpFlag(Convert.ToInt32(arr.GetValue(idx) ?? 0), BpFlagPlayerMenuNon);
+            return HasBpFlag(Convert.ToInt32(arr.GetValue(idx) ?? 0), flag);
         }
         catch
         {
@@ -9062,7 +10469,7 @@ public static partial class SeqChapterTestUi
     {
         try
         {
-            if (!Convert.ToBoolean(GetStaticMember("BattleDataHolder", "IsInBattle") ?? false))
+            if (!BattleWatchInBattle())
             {
                 _roundTimeoutLoggedTurn = int.MinValue;
                 return;
@@ -9219,7 +10626,7 @@ public static partial class SeqChapterTestUi
     {
         try
         {
-            if (!Convert.ToBoolean(GetStaticMember("BattleDataHolder", "IsInBattle") ?? false))
+            if (!BattleWatchInBattle())
             {
                 _battleUnableActFixKey = "";
                 _battleUnableActPlayerIdleKey = "";
@@ -9381,11 +10788,19 @@ public static partial class SeqChapterTestUi
             && !petEnd
             && !string.Equals(petKey, _battleUnableActPetIdleKey, StringComparison.Ordinal))
         {
-            InvokeBattleProcesserMethod(proc, "EndSelect");
-            ForceSendPetIdle(bm, proc);
-            _battleUnableActPetIdleKey = petKey;
-            SetBattleFightProcessFlag(bm, fight | FightProcessPetEnd);
-            WriteLog("UnableAct: force pet idle uid=" + acct + " turn=" + turn);
+            if (IsSuperAiNoPetSecondAction())
+            {
+                _battleUnableActPetIdleKey = petKey;
+                WriteLog("UnableAct: 无宠二动，不发 W|FF|FF uid=" + acct + " turn=" + turn);
+            }
+            else
+            {
+                InvokeBattleProcesserMethod(proc, "EndSelect");
+                ForceSendPetIdle(bm, proc);
+                _battleUnableActPetIdleKey = petKey;
+                SetBattleFightProcessFlag(bm, fight | FightProcessPetEnd);
+                WriteLog("UnableAct: force pet idle uid=" + acct + " turn=" + turn);
+            }
         }
     }
 
@@ -10364,23 +11779,42 @@ public static partial class SeqChapterTestUi
         }
     }
 
-    /// <summary>护航战斗模式功能区：采集自动提取。开了才每 30 场暂停提取。</summary>
-    private static void AddAreaExtractToggleRow(Type rtType, ref float y)
+    /// <summary>护航战斗：采集自动提取和宠装自动合成并列，最多开一个。</summary>
+    private static void AddEscortBattleSideJobRow(Type rtType, ref float y)
     {
         y -= 10f;
-        var on = _escortBattleExtractOn;
+        var extractOk = FeatureAvailable(
+            "SeqChapterAreaExtract", "hotfixdata/SeqChapterAreaExtract.dll.bytes");
+        if (extractOk)
+        {
+            AddEscortBattleSideJobCell(
+                rtType, "AreaExtract", -130f, y, 250f,
+                _escortBattleExtractOn, "采集自动提取（每30场）", ToggleAreaExtractFromUi);
+            AddEscortBattleSideJobCell(
+                rtType, "PetComposeEvery", 130f, y, 250f,
+                _escortBattleComposeOn, "宠装自动合成（每100场）", ToggleEscortBattleComposeFromUi);
+        }
+        else
+        {
+            AddEscortBattleSideJobCell(
+                rtType, "PetComposeEvery", 0f, y, 500f,
+                _escortBattleComposeOn, "宠装自动合成（每100场）", ToggleEscortBattleComposeFromUi);
+        }
 
-        var row = CreateUiChild(_bodyRoot, "AreaExtractRow", rtType);
-        SetAnchoredTop(RequireRect(row, "aer"), 0f, y, 500f, 32f);
+        y -= 34f;
+    }
+
+    private static void AddEscortBattleSideJobCell(
+        Type rtType, string name, float x, float y, float w, bool on, string label, Action click)
+    {
+        var row = CreateUiChild(_bodyRoot, name, rtType);
+        SetAnchoredTop(RequireRect(row, name), x, y, w, 32f);
         var img = AddComp(row, "UnityEngine.UI.Image");
         SetColor(img, 0.16f, 0.24f, 0.26f, 1f);
         var lab = CreateUiChild(row, "L", rtType);
-        StretchFull(RequireRect(lab, "ael"));
-        var text = AddText(lab);
-        SetText(text, (on ? "● " : "○ ") + "采集自动提取（每30场）", 13);
-        BindButton(row, img, ToggleAreaExtractFromUi);
-
-        y -= 34f;
+        StretchFull(RequireRect(lab, name + "L"));
+        SetText(AddText(lab), (on ? "● " : "○ ") + label, 12);
+        BindButton(row, img, click);
     }
 
     private static bool IsAreaExtractActive()
@@ -10393,30 +11827,63 @@ public static partial class SeqChapterTestUi
         try
         {
             _escortBattleExtractOn = !_escortBattleExtractOn;
+            if (_escortBattleExtractOn)
+            {
+                _escortBattleComposeOn = false;
+            }
+
             WriteLog("ToggleAreaExtractFromUi on=" + _escortBattleExtractOn);
             Tip(_escortBattleExtractOn
                 ? "采集自动提取已开启（每30场）"
                 : "采集自动提取已关闭");
-            try
-            {
-                RefreshTitleFromFeature();
-            }
-            catch
-            {
-                // ignore
-            }
-
-            if (_tab == TabBattle)
-            {
-                ClearBody();
-                BuildBattleBody();
-                RefreshTabButtonLabels();
-            }
+            RefreshEscortBattleSideJobUi();
         }
         catch (Exception ex)
         {
             WriteLog("ToggleAreaExtractFromUi EX: " + RootMessage(ex));
             Tip("采集自动提取失败: " + RootMessage(ex));
+        }
+    }
+
+    private static void ToggleEscortBattleComposeFromUi()
+    {
+        try
+        {
+            _escortBattleComposeOn = !_escortBattleComposeOn;
+            if (_escortBattleComposeOn)
+            {
+                _escortBattleExtractOn = false;
+            }
+
+            WriteLog("ToggleEscortBattleComposeFromUi on=" + _escortBattleComposeOn);
+            Tip(_escortBattleComposeOn
+                ? "宠装自动合成已开启（每100场）"
+                : "宠装自动合成已关闭");
+            RefreshEscortBattleSideJobUi();
+        }
+        catch (Exception ex)
+        {
+            WriteLog("ToggleEscortBattleComposeFromUi EX: " + RootMessage(ex));
+            Tip("宠装自动合成失败: " + RootMessage(ex));
+        }
+    }
+
+    private static void RefreshEscortBattleSideJobUi()
+    {
+        try
+        {
+            RefreshTitleFromFeature();
+        }
+        catch
+        {
+            // ignore
+        }
+
+        if (_tab == TabBattle)
+        {
+            ClearBody();
+            BuildBattleBody();
+            RefreshTabButtonLabels();
         }
     }
 
@@ -13226,6 +14693,16 @@ public static partial class SeqChapterTestUi
             return "AI战斗 接管失败";
         }
 
+        if (_superAiDojoMode)
+        {
+            int matchedLayer;
+            string matchHow;
+            if (TryGetLockedDojoLayer(out matchedLayer, out matchHow) && matchedLayer > 0)
+            {
+                return "AI百人第" + matchedLayer + "层";
+            }
+        }
+
         if (!_superAiStartInfoReady)
         {
             var n = Math.Min(_superAiInfoProbeAttempt + 1, SuperAiStartInfoMaxAttempts);
@@ -13240,6 +14717,24 @@ public static partial class SeqChapterTestUi
         if (!_superAiIsBossBattle)
         {
             return "AI战斗 非首领战·不接管";
+        }
+
+        if (_superAiHalloweenMode)
+        {
+            int drainIdx;
+            string drainName;
+            if (TryFindSuperAiHalloweenDrainEnemy(out drainIdx, out drainName)
+                && SuperAiHalloweenSideCanDrain())
+            {
+                return "AI战斗-万圣-抽蓝";
+            }
+
+            return "AI战斗-万圣";
+        }
+
+        if (_superAiChongyangMode)
+        {
+            return "AI战斗-重阳";
         }
 
         if (_superAiSpecialRuleId == SuperAiSpecialIdFerni)
@@ -13283,15 +14778,26 @@ public static partial class SeqChapterTestUi
 
         if (_superAiSpecialRuleId == SuperAiSpecialIdBullGhost)
         {
-            int xingIdx;
-            string xingName;
-            string xingRole;
-            if (TryFindSuperAiBullGhostXingXiong(out xingIdx, out xingName, out xingRole))
+            string focusKw;
+            if (TryPeekSuperAiBullGhostFocusKw(out focusKw) && !string.IsNullOrEmpty(focusKw))
             {
-                return "AI战斗-牛鬼-星雄";
+                return "AI战斗-牛鬼-" + focusKw;
             }
 
             return "AI战斗-回来报仇的牛鬼";
+        }
+
+        if (_superAiSpecialRuleId == SuperAiSpecialIdTurkey)
+        {
+            int turkeyIdx;
+            string turkeyName;
+            string turkeyRole;
+            if (TryFindSuperAiTurkeyEnemy(out turkeyIdx, out turkeyName, out turkeyRole))
+            {
+                return "AI战斗-火鸡先驱者-" + turkeyRole;
+            }
+
+            return "AI战斗-火鸡先驱者";
         }
 
         if (_superAiRelicMode)
@@ -13336,8 +14842,20 @@ public static partial class SeqChapterTestUi
             dojoPriorityHit = TryFindSuperAiDojoPriorityEnemy(out idx, out name, out role);
         }
 
+        var halloweenHit = false;
+        if (_superAiHalloweenMode && _superAiIsBossBattle)
+        {
+            halloweenHit = TryFindSuperAiHalloweenBoss(out idx, out name, out role);
+        }
+
+        var chongyangHit = false;
+        if (!halloweenHit && _superAiChongyangMode && _superAiIsBossBattle)
+        {
+            chongyangHit = TryFindSuperAiChongyangBoss(out idx, out name, out role);
+        }
+
         var relicHit = false;
-        if (_superAiRelicMode)
+        if (!halloweenHit && !chongyangHit && _superAiRelicMode)
         {
             relicHit = TryFindSuperAiRelicEnemy(out idx, out name, out role);
         }
@@ -13345,7 +14863,10 @@ public static partial class SeqChapterTestUi
         var forceAnchor = _superAiSpecialRuleId == SuperAiSpecialIdGoldSilver
                           || _superAiSpecialRuleId == SuperAiSpecialIdRepChallenge
                           || _superAiSpecialRuleId == SuperAiSpecialIdBullGhost
+                          || _superAiSpecialRuleId == SuperAiSpecialIdTurkey
                           || dojoPriorityHit
+                          || halloweenHit
+                          || chongyangHit
                           || relicHit;
         if (!_superAiIsBossBattle || (!_superAiRewriteAtkDef && !forceAnchor))
         {
@@ -13353,7 +14874,7 @@ public static partial class SeqChapterTestUi
             return;
         }
 
-        if (!dojoPriorityHit && !relicHit)
+        if (!dojoPriorityHit && !relicHit && !chongyangHit && !halloweenHit)
         {
             if (!TryFindSuperAiPriorityEnemy(out idx, out name, out role) || idx < 0)
             {
@@ -13407,6 +14928,7 @@ public static partial class SeqChapterTestUi
 
         TrySetAiBattleTargetIndex(-1);
         TrySetOfficialFocusFireIndex(-1);
+        _superAiNoPetSecondFocusArmed = false;
         _superAiLastFocusAnchorIdx = -1;
         _superAiLastFocusAnchorName = "";
         WriteLog("SuperAI focus target cleared");
@@ -13427,6 +14949,56 @@ public static partial class SeqChapterTestUi
         }
 
         return "锚点 " + n + "#" + _superAiLastFocusAnchorIdx;
+    }
+
+    /// <summary>宠被飞、没有宠位：接下来是人物第二动，不是宠指令。</summary>
+    private static bool IsSuperAiNoPetSecondAction()
+    {
+        var bp = GetBattleBpFlag();
+        return HasBpFlag(bp, BpFlagPetMenuNon) && !HasBpFlag(bp, BpFlagPet);
+    }
+
+    /// <summary>一动已经发出、且没有宠时，让 VIP 的无宠二动去打当前锚点。</summary>
+    private static void ArmSuperAiNoPetSecondFocus()
+    {
+        if (!_superAiActive || _superAiLastFocusAnchorIdx < 0 || !IsSuperAiNoPetSecondAction())
+        {
+            return;
+        }
+
+        if (TrySetOfficialFocusFireIndex(_superAiLastFocusAnchorIdx))
+        {
+            _superAiNoPetSecondFocusArmed = true;
+        }
+    }
+
+    /// <summary>一动的包出去之后写上集火；二动的包出去之后清掉，避免下一号跳过治疗。</summary>
+    private static void NoteSuperAiNoPetSecondFocus()
+    {
+        if (!_superAiActive)
+        {
+            return;
+        }
+
+        if (!IsSuperAiNoPetSecondAction())
+        {
+            _superAiNoPetSecondFocusArmed = false;
+            return;
+        }
+
+        var bm = GetManagerInstance("BattleManager");
+        var fight = Convert.ToInt32(GetMember(bm, "FightProcessFlag") ?? 0);
+        if ((fight & FightProcessPlayerEnd) == 0)
+        {
+            ArmSuperAiNoPetSecondFocus();
+            return;
+        }
+
+        if (_superAiNoPetSecondFocusArmed)
+        {
+            TrySetOfficialFocusFireIndex(-1);
+            _superAiNoPetSecondFocusArmed = false;
+        }
     }
 
     /// <summary>写官方 VIP 集火下标；-1 清除。</summary>
@@ -13459,8 +15031,8 @@ public static partial class SeqChapterTestUi
     /// <summary>发包钩子用来认出正在 Tick 的那份助手，避免打到另一份已卸载的静态。</summary>
     public static bool SuperAiCommandHookLive()
     {
-        // 发包钩子入口：AI 攻防序 或 单体变群体 任一开着都要进 Rewrite。
-        return _superAiActive || _singleToAoeEnabled;
+        // 发包钩子入口：AI 攻防序、单体变群体，或百人学习要记发出的包。
+        return _superAiActive || _singleToAoeEnabled || AiLearnWantsBattleHook();
     }
 
     /// <summary>
@@ -13480,6 +15052,7 @@ public static partial class SeqChapterTestUi
 
         if (!_singleToAoeEnabled && !_superAiActive)
         {
+            LogAiLearnSentPacket(cmd, cmd);
             return cmd;
         }
 
@@ -13487,8 +15060,27 @@ public static partial class SeqChapterTestUi
         try
         {
             var rewritten = cmd;
-            if (_singleToAoeEnabled)
+            if (EnableSingleToAoeFeature
+                && (_singleToAoeEnabled || ChongyangBossSingleToAoeNow() || HalloweenBossSingleToAoeNow()))
             {
+                if (!_singleToAoeEnabled
+                    && ChongyangBossSingleToAoeNow()
+                    && _chongyangAoeTipBattle != _superAiClassifiedBattleIndex
+                    && _superAiClassifiedBattleIndex >= 0)
+                {
+                    _chongyangAoeTipBattle = _superAiClassifiedBattleIndex;
+                    Tip("你已获得超凡力量，上吧！");
+                }
+
+                if (!_singleToAoeEnabled
+                    && HalloweenBossSingleToAoeNow()
+                    && _halloweenAoeTipBattle != _superAiClassifiedBattleIndex
+                    && _superAiClassifiedBattleIndex >= 0)
+                {
+                    _halloweenAoeTipBattle = _superAiClassifiedBattleIndex;
+                    Tip("你已获得超凡力量，上吧！");
+                }
+
                 rewritten = TryRewriteSingleToAoeCommand(rewritten);
             }
 
@@ -13497,11 +15089,14 @@ public static partial class SeqChapterTestUi
                 rewritten = TryRewriteSuperAiFocusRetarget(rewritten);
             }
 
+            LogAiLearnSentPacket(cmd, rewritten);
+            NoteSuperAiNoPetSecondFocus();
             return rewritten;
         }
         catch (Exception ex)
         {
             WriteLog("RewriteSuperAiBattleCommand EX: " + RootMessage(ex));
+            LogAiLearnSentPacket(cmd, cmd);
             return cmd;
         }
         finally
@@ -14003,6 +15598,13 @@ public static partial class SeqChapterTestUi
         {
             _superAiLastHintKey = "";
             _superAiHintTurn = -1;
+            ResetAiLearnBattleTrack();
+            if (!IsOnDojoBattleMap())
+            {
+                ResetAiLearnBout();
+            }
+
+            ClearDojoMatchLock();
             if (_superAiClassifiedBattleIndex != -1 || _superAiWaitBattleIndex != -1)
             {
                 ResetSuperAiBattleClassify();
@@ -14024,6 +15626,7 @@ public static partial class SeqChapterTestUi
             _superAiTakeoverFailed = false;
             _superAiInfoProbeAttempt = 0;
             _superAiNextInfoProbeAtMs = now + SuperAiStartInfoProbeMs;
+            ResetAiLearnBattleTrack();
             WriteLog("SuperAI start-info probe battle=" + battleIndex
                      + " wait=" + SuperAiStartInfoProbeMs + "ms x" + SuperAiStartInfoMaxAttempts);
         }
@@ -14049,6 +15652,7 @@ public static partial class SeqChapterTestUi
             }
 
             CollectSuperAiRoundUnits();
+            TryLockDojoMatch(battleIndex);
             _superAiInfoProbeAttempt++;
             if (SuperAiRoundStartInfoReady())
             {
@@ -14082,15 +15686,6 @@ public static partial class SeqChapterTestUi
             }
         }
 
-        // 百人道场官方会把自动战斗关掉，VIP 不出手，攻击包改目标也走不到
-        if (_superAiDojoMode && _superAiIsBossBattle && !IsSuperAiAutoBattleOn()
-            && now - _superAiDojoAutoEnsureMs >= 800)
-        {
-            _superAiDojoAutoEnsureMs = now;
-            DispatchBattleAutoOperation(true);
-            WriteLog("SuperAI dojo: auto was off, turn official auto on");
-        }
-
         var turn = GetSuperAiBattleTurn();
         var acct = Convert.ToString(GetStaticMember("BattleDataHolder", "CurrentAccount") ?? "") ?? "";
         var cmdRunning = false;
@@ -14108,6 +15703,7 @@ public static partial class SeqChapterTestUi
         if (!cmdRunning)
         {
             CollectSuperAiRoundUnits();
+            TryLockDojoMatch(battleIndex);
             if (battleIndex != _superAiClassifiedBattleIndex)
             {
                 ClassifySuperAiBattle(battleIndex);
@@ -14613,16 +16209,15 @@ public static partial class SeqChapterTestUi
         return false;
     }
 
-    /// <summary>官方 AutoFight_PlayerAction2（无宠二动）入口钩。</summary>
+    /// <summary>
+    /// 官方 AutoFight_PlayerAction2（无宠二动）入口钩。
+    /// 这一动仍是人物包（H/S/G），不能再发一动的补血、血瓶、攻无，也不能发 W|。
+    /// </summary>
     public static bool TrySuperAiPlayerAuto2()
     {
         if (_superAiActive)
         {
             SyncSuperAiVipFocusAnchor();
-            if (TrySuperAiHookPlayerForce("PlayerAuto2"))
-            {
-                return true;
-            }
         }
 
         return false;
@@ -14673,21 +16268,33 @@ public static partial class SeqChapterTestUi
                             }
                         }
 
+                        // 失败的 out 会把 forceStr 写成空串，不能再用 == null 接着判断，否则乾坤被跳过。
+                        string builtStr;
+                        string builtLabel;
+                        if (forceStr == null
+                            && TryBuildSuperAiHalloweenDrainPetCmd(player, out builtStr, out builtLabel))
+                        {
+                            forceStr = builtStr;
+                            forceLabel = builtLabel;
+                        }
+
                         if (forceStr == null
                             && (ferniPhase == SuperAiFerniPhase.Focus
                                 || ferniPhase == SuperAiFerniPhase.Cleanup)
                             && TryBuildSuperAiFerniPhaseAttackCmd(
-                                player, true, ferniPhase, out forceStr, out forceLabel))
+                                player, true, ferniPhase, out builtStr, out builtLabel))
                         {
-                            // 二/三阶段宠打菲尔尼或收尾士官长；人物走 VIP（攻防序只写锚点）
+                            forceStr = builtStr;
+                            forceLabel = builtLabel;
                         }
 
                         if (forceStr == null
                             && IsSuperAiQiankunPetMode()
                             && TryBuildSuperAiQiankunPetCmd(
-                                player, out forceStr, out forceLabel))
+                                player, out builtStr, out builtLabel))
                         {
-                            // 金银角/声望/牛鬼：乾坤 → 四系基础魔 → 普攻
+                            forceStr = builtStr;
+                            forceLabel = builtLabel;
                         }
 
                         if (!string.IsNullOrEmpty(forceStr))
@@ -14703,6 +16310,18 @@ public static partial class SeqChapterTestUi
 
                             WriteLog("SuperAI HOOK pet FAIL " + forceStr);
                         }
+                        else if (IsSuperAiQiankunPetMode())
+                        {
+                            WriteLog("SuperAI pet qiankun empty "
+                                     + (player.Name ?? "?") + " pet=" + (pet.Name ?? "?")
+                                     + "#" + pet.Idx);
+                        }
+                    }
+                    else if (IsSuperAiQiankunPetMode())
+                    {
+                        WriteLog("SuperAI pet qiankun skip hasPlayer=" + hasPlayer
+                                 + " hasPet=" + hasPet
+                                 + " petUnable=" + (hasPet && pet.Unable));
                     }
                 }
             }
@@ -14744,7 +16363,7 @@ public static partial class SeqChapterTestUi
                 return false;
             }
 
-            if (_superAiRelicMode)
+            if (_superAiRelicMode || _superAiChongyangMode || _superAiHalloweenMode)
             {
                 return false;
             }
@@ -14753,7 +16372,15 @@ public static partial class SeqChapterTestUi
             _superAiFerniPhase = ferniPhase;
             EnsureSuperAiPotionPlan();
 
-            // 传教只补血；非传教里最靠前的一人在还有人没挂上时放攻无/魔无，优先于血瓶。
+            // 金银角传教交给智能战斗。牛鬼传教仍强制补血；攻无/魔无优先于血瓶。
+            if (_superAiSpecialRuleId == SuperAiSpecialIdGoldSilver
+                && IsSuperAiPriestJob(player))
+            {
+                WriteLog("goldsilver priest → 智能战斗 " + (player.Name ?? "?")
+                         + "#" + player.Idx);
+                return false;
+            }
+
             var forceStr = "";
             var forceLabel = "";
             _partyInvalidLiveSend = true;
@@ -14790,10 +16417,17 @@ public static partial class SeqChapterTestUi
                 _partyInvalidEmittedBattle = _partyInvalidClaimBattle;
                 _partyInvalidEmittedTurn = _partyInvalidClaimTurn;
                 _partyInvalidEmittedSkill = _partyInvalidClaimSkill;
+                if (_superAiSpecialRuleId == SuperAiSpecialIdGoldSilver
+                    || _superAiSpecialRuleId == SuperAiSpecialIdBullGhost)
+                {
+                    NoteGoldSilverGuardSent(_partyInvalidClaimIdx, _partyInvalidClaimTargetIdx);
+                }
+
                 _partyInvalidArmedStr = "";
             }
 
             WriteLog("SuperAI HOOK player " + tag + " " + forceStr + " · " + forceLabel);
+            ArmSuperAiNoPetSecondFocus();
             return true;
         }
         catch (Exception ex)
@@ -15231,6 +16865,20 @@ public static partial class SeqChapterTestUi
                      + " type=" + battleType + "(" + FormatSuperAiBattleType(battleType) + ")");
         }
 
+        if (_superAiHalloweenMode && !_superAiIsBossBattle && SuperAiStartNamesContain(HalloweenBossName))
+        {
+            _superAiIsBossBattle = true;
+            WriteLog("SuperAI halloween boss name " + HalloweenBossName + " type=" + battleType
+                     + "(" + FormatSuperAiBattleType(battleType) + ")");
+        }
+
+        if (_superAiChongyangMode && !_superAiIsBossBattle && SuperAiStartNamesContain("山魈王"))
+        {
+            _superAiIsBossBattle = true;
+            WriteLog("SuperAI chongyang boss name 山魈王 type=" + battleType
+                     + "(" + FormatSuperAiBattleType(battleType) + ")");
+        }
+
         if (!_superAiIsBossBattle)
         {
             for (var i = 0; i < enemies.Count; i++)
@@ -15451,6 +17099,33 @@ public static partial class SeqChapterTestUi
                      + " title=" + _superAiSpecialRuleTitle);
             return;
         }
+    }
+
+    /// <summary>重阳首领战临时打开单体变群体。不改按钮开关，打完这场就不再改包。</summary>
+    private static bool ChongyangBossSingleToAoeNow()
+    {
+        return EnableSingleToAoeFeature
+            && _singleToAoeEnabled
+            && _superAiActive && _superAiChongyangMode && _superAiIsBossBattle;
+    }
+
+    private static bool SuperAiStartNamesContain(string keyword)
+    {
+        if (string.IsNullOrEmpty(keyword))
+        {
+            return false;
+        }
+
+        for (var i = 0; i < _superAiStartEnemyNames.Count; i++)
+        {
+            var name = _superAiStartEnemyNames[i];
+            if (!string.IsNullOrEmpty(name) && name.IndexOf(keyword, StringComparison.Ordinal) >= 0)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>每个关键字必须命中不同开场敌名（含「杀熊者热砂」单名不能满足「杀熊者」+「热砂」）。</summary>
@@ -15697,7 +17372,7 @@ public static partial class SeqChapterTestUi
         AddSuperAiPlannedCmd("信息", "",
             "背包血瓶=" + potBagCount
             + " · 攻防序=" + (_superAiRewriteAtkDef ? "开" : "关")
-            + (hasEnemy && (_superAiRewriteAtkDef || _superAiRelicMode || _superAiDojoMode)
+            + (hasEnemy && (_superAiRewriteAtkDef || _superAiRelicMode || _superAiDojoMode || _superAiChongyangMode || _superAiHalloweenMode)
                 ? (" · 锚点[" + enemyRole + "] " + enemyName + "#" + enemyIdx)
                 : " · 无锚点")
             + " · " + FormatSuperAiHandoffShort()
@@ -15710,9 +17385,15 @@ public static partial class SeqChapterTestUi
             AddSuperAiPlannedCmd(playerActor, "", "无法行动·交给自动", false);
             player.Suggest = "auto";
         }
-        else if (_superAiRelicMode)
+        else if (_superAiRelicMode || _superAiChongyangMode || _superAiHalloweenMode)
         {
             AddSuperAiPlannedCmd(playerActor, "", "VIP/自动出手", false);
+            player.Suggest = "auto";
+        }
+        else if (_superAiSpecialRuleId == SuperAiSpecialIdGoldSilver
+                 && IsSuperAiPriestJob(player))
+        {
+            AddSuperAiPlannedCmd(playerActor, "", "智能战斗", false);
             player.Suggest = "auto";
         }
         else
@@ -15780,7 +17461,12 @@ public static partial class SeqChapterTestUi
             string petForce = null;
             string petLabel = null;
             int trembleSlot;
-            if (ferniPhase == SuperAiFerniPhase.Drain
+            if (TryBuildSuperAiHalloweenDrainPetCmd(player, out petForce, out petLabel))
+            {
+                AddSuperAiPlannedCmd(petActor, petForce, "强制·" + petLabel, true);
+                pet.Suggest = petForce;
+            }
+            else if (ferniPhase == SuperAiFerniPhase.Drain
                 && hasEnemy
                 && TryGetSuperAiPetSkillSlot(player.Uid, SuperAiSkillIdTremble, out trembleSlot)
                 && trembleSlot >= 0)
@@ -15927,6 +17613,175 @@ public static partial class SeqChapterTestUi
     /// AI魔物遗迹：开战锁住最大血量最高的首领，它还活着就打它；
     /// 死后在其余存活敌人里按当前血量从低到高。
     /// </summary>
+    /// <summary>重阳首领战：存活敌人里当前血量最高的当作首领。</summary>
+    private static bool TryFindSuperAiChongyangBoss(out int idx, out string name, out string roleLabel)
+    {
+        return TryFindSuperAiChongyangBoss(out idx, out name, out roleLabel, "重阳首领");
+    }
+
+    private static bool TryFindSuperAiChongyangBoss(out int idx, out string name, out string roleLabel, string roleName)
+    {
+        idx = -1;
+        name = "";
+        roleLabel = "";
+        var bestHp = -1;
+        var bestMax = -1;
+        for (var i = 0; i < _superAiUnits.Count; i++)
+        {
+            var u = _superAiUnits[i];
+            if (u.Mine || u.Unable || u.Hp <= 0)
+            {
+                continue;
+            }
+
+            var maxHp = u.StartMaxHp > 0 ? u.StartMaxHp : u.MaxHp;
+            if (u.Hp > bestHp
+                || (u.Hp == bestHp && maxHp > bestMax)
+                || (u.Hp == bestHp && maxHp == bestMax && (idx < 0 || u.Idx < idx)))
+            {
+                bestHp = u.Hp;
+                bestMax = maxHp;
+                idx = u.Idx;
+                name = u.Name ?? "?";
+                roleLabel = string.IsNullOrEmpty(roleName) ? "重阳首领" : roleName;
+            }
+        }
+
+        return idx >= 0;
+    }
+
+    /// <summary>万圣首领战：存活敌人里当前血量最低的先打，打死再换下一只，直到血最多的。</summary>
+    private static bool TryFindSuperAiHalloweenBoss(out int idx, out string name, out string roleLabel)
+    {
+        idx = -1;
+        name = "";
+        roleLabel = "";
+        var bestHp = int.MaxValue;
+        var bestMax = int.MaxValue;
+        for (var i = 0; i < _superAiUnits.Count; i++)
+        {
+            var u = _superAiUnits[i];
+            if (u.Mine || u.Unable || u.Hp <= 0)
+            {
+                continue;
+            }
+
+            var maxHp = u.StartMaxHp > 0 ? u.StartMaxHp : u.MaxHp;
+            if (u.Hp < bestHp
+                || (u.Hp == bestHp && maxHp < bestMax)
+                || (u.Hp == bestHp && maxHp == bestMax && (idx < 0 || u.Idx < idx)))
+            {
+                bestHp = u.Hp;
+                bestMax = maxHp;
+                idx = u.Idx;
+                name = u.Name ?? "?";
+                roleLabel = "万圣残血";
+            }
+        }
+
+        int drainIdx;
+        string drainName;
+        if (idx >= 0
+            && TryFindSuperAiHalloweenDrainEnemy(out drainIdx, out drainName)
+            && drainIdx == idx
+            && SuperAiHalloweenSideCanDrain())
+        {
+            roleLabel = "万圣抽蓝";
+        }
+
+        return idx >= 0;
+    }
+
+    /// <summary>万圣：存活敌人恰好一只，且当前蓝大于 70。</summary>
+    private static bool TryFindSuperAiHalloweenDrainEnemy(out int idx, out string name)
+    {
+        idx = -1;
+        name = "";
+        if (!_superAiHalloweenMode || !_superAiIsBossBattle)
+        {
+            return false;
+        }
+
+        var count = 0;
+        var mp = 0;
+        for (var i = 0; i < _superAiUnits.Count; i++)
+        {
+            var u = _superAiUnits[i];
+            if (u.Mine || u.Unable || u.Hp <= 0)
+            {
+                continue;
+            }
+
+            count++;
+            if (count > 1)
+            {
+                return false;
+            }
+
+            idx = u.Idx;
+            name = u.Name ?? "?";
+            mp = u.Mp;
+        }
+
+        if (count != 1 || mp <= SuperAiHalloweenDrainMpAbove)
+        {
+            idx = -1;
+            name = "";
+            return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>我方能抽蓝：场上有存活且会战栗袭心的宠。</summary>
+    private static bool SuperAiHalloweenSideCanDrain()
+    {
+        if (!HalloweenDrainEnabled())
+        {
+            return false;
+        }
+
+        for (var i = 0; i < _superAiUnits.Count; i++)
+        {
+            var u = _superAiUnits[i];
+            if (!u.Mine || u.IsPlayer || u.Hp <= 0 || u.Unable || string.IsNullOrEmpty(u.Uid))
+            {
+                continue;
+            }
+
+            int slot;
+            if (TryGetSuperAiPetSkillSlot(u.Uid, SuperAiSkillIdTremble, out slot) && slot >= 0)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool TryBuildSuperAiHalloweenDrainPetCmd(
+        SuperAiUnitSnap player, out string str, out string label)
+    {
+        str = "";
+        label = "";
+        int idx;
+        string name;
+        if (!TryFindSuperAiHalloweenDrainEnemy(out idx, out name) || !SuperAiHalloweenSideCanDrain())
+        {
+            return false;
+        }
+
+        int slot;
+        if (!TryGetSuperAiPetSkillSlot(player.Uid, SuperAiSkillIdTremble, out slot) || slot < 0)
+        {
+            return false;
+        }
+
+        str = "W|" + SuperAiHex(slot) + "|" + SuperAiHex(idx);
+        label = "战栗袭心→[万圣抽蓝] " + name + "#" + idx;
+        return true;
+    }
+
     private static bool TryFindSuperAiRelicEnemy(out int idx, out string name, out string roleLabel)
     {
         idx = -1;
@@ -16028,6 +17883,18 @@ public static partial class SeqChapterTestUi
         name = "";
         roleLabel = "";
 
+        if (_superAiHalloweenMode && _superAiIsBossBattle
+            && TryFindSuperAiHalloweenBoss(out idx, out name, out roleLabel))
+        {
+            return true;
+        }
+
+        if (_superAiChongyangMode && _superAiIsBossBattle
+            && TryFindSuperAiChongyangBoss(out idx, out name, out roleLabel))
+        {
+            return true;
+        }
+
         if (_superAiRelicMode && TryFindSuperAiRelicEnemy(out idx, out name, out roleLabel))
         {
             return true;
@@ -16061,7 +17928,13 @@ public static partial class SeqChapterTestUi
         }
 
         if (_superAiSpecialRuleId == SuperAiSpecialIdBullGhost
-            && TryFindSuperAiBullGhostXingXiong(out idx, out name, out roleLabel))
+            && TryFindSuperAiBullGhostEnemy(out idx, out name, out roleLabel))
+        {
+            return true;
+        }
+
+        if (_superAiSpecialRuleId == SuperAiSpecialIdTurkey
+            && TryFindSuperAiTurkeyEnemy(out idx, out name, out roleLabel))
         {
             return true;
         }
@@ -16204,13 +18077,19 @@ public static partial class SeqChapterTestUi
                || SuperAiUnitNameHas(u, SuperAiEnemyNameSilverKing);
     }
 
-    /// <summary>牛鬼：先集火名含「星雄」的存活敌人；没有则交给普通首领锚点。</summary>
-    private static bool TryFindSuperAiBullGhostXingXiong(out int idx, out string name, out string roleLabel)
+    /// <summary>牛鬼：按星、石、金、霸、牛鬼集火。名单外的存活敌人交给普通首领锚点。</summary>
+    private static bool TryFindSuperAiBullGhostEnemy(out int idx, out string name, out string roleLabel)
     {
         idx = -1;
         name = "";
         roleLabel = "";
         if (_superAiSpecialRuleId != SuperAiSpecialIdBullGhost || !_superAiIsBossBattle)
+        {
+            return false;
+        }
+
+        string kw;
+        if (!TryPeekSuperAiBullGhostFocusKw(out kw) || string.IsNullOrEmpty(kw))
         {
             return false;
         }
@@ -16221,7 +18100,7 @@ public static partial class SeqChapterTestUi
         for (var i = 0; i < _superAiUnits.Count; i++)
         {
             var u = _superAiUnits[i];
-            if (u.Mine || u.Unable || u.Hp <= 0 || !SuperAiUnitNameHas(u, SuperAiEnemyNameXingXiong))
+            if (u.Mine || u.Unable || u.Hp <= 0 || !SuperAiUnitNameHas(u, kw))
             {
                 continue;
             }
@@ -16232,15 +18111,103 @@ public static partial class SeqChapterTestUi
                 bestPri = sidePri;
                 idx = u.Idx;
                 name = u.Name ?? "?";
-                roleLabel = "星雄";
+                roleLabel = "牛鬼-" + kw;
             }
         }
 
         return idx >= 0;
     }
 
+    /// <summary>站位编号：BattleRole.placeOfIndex 的个位，0–9。前排是 5–9。</summary>
+    private static int SuperAiLocalPlace(int battleIdx)
+    {
+        if (battleIdx < 0 || battleIdx >= SuperAiPlaceOfIndex.Length)
+        {
+            return battleIdx < 0 ? 99 : battleIdx;
+        }
+
+        var place = SuperAiPlaceOfIndex[battleIdx];
+        return place >= 10 ? place - 10 : place;
+    }
+
+    /// <summary>火鸡先驱者：存活敌人按最大血量从低到高集火，相同再按站位。</summary>
+    private static bool TryFindSuperAiTurkeyEnemy(out int idx, out string name, out string roleLabel)
+    {
+        idx = -1;
+        name = "";
+        roleLabel = "";
+        if (_superAiSpecialRuleId != SuperAiSpecialIdTurkey || !_superAiIsBossBattle)
+        {
+            return false;
+        }
+
+        var bestMax = int.MaxValue;
+        var bestPlace = int.MaxValue;
+        for (var i = 0; i < _superAiUnits.Count; i++)
+        {
+            var u = _superAiUnits[i];
+            if (u.Mine || u.Unable || u.Hp <= 0)
+            {
+                continue;
+            }
+
+            var maxHp = u.StartMaxHp > 0 ? u.StartMaxHp : u.MaxHp;
+            if (maxHp <= 0)
+            {
+                continue;
+            }
+
+            var place = SuperAiLocalPlace(u.Idx);
+            if (maxHp > bestMax
+                || (maxHp == bestMax && place > bestPlace)
+                || (maxHp == bestMax && place == bestPlace && idx >= 0 && u.Idx >= idx))
+            {
+                continue;
+            }
+
+            bestMax = maxHp;
+            bestPlace = place;
+            idx = u.Idx;
+            name = u.Name ?? "?";
+            roleLabel = "最大" + maxHp;
+        }
+
+        return idx >= 0;
+    }
+
+    /// <summary>返回牛鬼集火序中第一个仍有存活单位的关键字。</summary>
+    private static bool TryPeekSuperAiBullGhostFocusKw(out string kw)
+    {
+        kw = "";
+        if (_superAiSpecialRuleId != SuperAiSpecialIdBullGhost)
+        {
+            return false;
+        }
+
+        for (var k = 0; k < SuperAiBullGhostFocusOrder.Length; k++)
+        {
+            var cand = SuperAiBullGhostFocusOrder[k];
+            for (var i = 0; i < _superAiUnits.Count; i++)
+            {
+                var u = _superAiUnits[i];
+                if (u.Mine || u.Unable || u.Hp <= 0)
+                {
+                    continue;
+                }
+
+                if (SuperAiUnitNameHas(u, cand))
+                {
+                    kw = cand;
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>
-    /// 金银角目标：先集火非金/银角杂兵（站位序）；杂兵清完后打双王中当前血更高者。
+    /// 金银角目标：杂兵里先打名含「岩石」的，其余再按站位；杂兵清完后打双王中当前血更高者。
     /// </summary>
     private static bool TryFindSuperAiGoldSilverEnemy(out int idx, out string name, out string roleLabel)
     {
@@ -16259,6 +18226,7 @@ public static partial class SeqChapterTestUi
 
         if (phase == SuperAiGoldSilverPhase.ClearAdds)
         {
+            var bestRock = 2;
             var bestPri = int.MaxValue;
             for (var i = 0; i < _superAiUnits.Count; i++)
             {
@@ -16268,13 +18236,17 @@ public static partial class SeqChapterTestUi
                     continue;
                 }
 
+                var rock = SuperAiUnitNameHas(u, SuperAiEnemyNameGoldSilverRock) ? 0 : 1;
                 var sidePri = SuperAiEliteScanRank(u.Idx, enemyHighSide);
-                if (sidePri < bestPri || (sidePri == bestPri && (idx < 0 || u.Idx < idx)))
+                if (rock < bestRock
+                    || (rock == bestRock && sidePri < bestPri)
+                    || (rock == bestRock && sidePri == bestPri && (idx < 0 || u.Idx < idx)))
                 {
+                    bestRock = rock;
                     bestPri = sidePri;
                     idx = u.Idx;
                     name = u.Name ?? "?";
-                    roleLabel = "金银角清杂";
+                    roleLabel = rock == 0 ? "金银角清杂-岩石" : "金银角清杂";
                 }
             }
 
@@ -16692,15 +18664,14 @@ public static partial class SeqChapterTestUi
     }
 
     /// <summary>
-    /// 牛鬼 / 金银角传教：能放补血魔法就一直补，优先于攻无、魔无和血瓶。
+    /// 牛鬼传教：能放补血魔法就一直补，优先于攻无和血瓶。金银角传教走智能战斗，不进这里。
     /// </summary>
     private static bool TryBuildSuperAiPriestHealPlayerCmd(
         SuperAiUnitSnap player, out string str, out string label)
     {
         str = "";
         label = "";
-        if ((_superAiSpecialRuleId != SuperAiSpecialIdBullGhost
-             && _superAiSpecialRuleId != SuperAiSpecialIdGoldSilver)
+        if (_superAiSpecialRuleId != SuperAiSpecialIdBullGhost
             || !_superAiIsBossBattle
             || player.Unable
             || string.IsNullOrEmpty(player.Uid)
@@ -16713,8 +18684,8 @@ public static partial class SeqChapterTestUi
     }
 
     /// <summary>
-    /// 牛鬼攻击无效：还有人没挂上就由站位最靠前的非传教来放。
-    /// 金银角：非传教按站位从前往后，能放魔法无效或魔法反弹就用这一位，无效优先。传教不参与。
+    /// 牛鬼：能放攻击无效或攻击反弹的非传教都放。目标先人，再宠。
+    /// 金银角：能放魔法无效或魔法反弹的非传教都放。目标先己宠，再他宠，再人。传教不参与。
     /// </summary>
     private static bool TryBuildSuperAiPartyInvalidPlayerCmd(
         SuperAiUnitSnap player, out string str, out string label)
@@ -16740,45 +18711,55 @@ public static partial class SeqChapterTestUi
         }
 
         var goldSilver = _superAiSpecialRuleId == SuperAiSpecialIdGoldSilver;
-        if (goldSilver)
+        var bullGhost = _superAiSpecialRuleId == SuperAiSpecialIdBullGhost;
+        var guardTargetIdx = player.Idx;
+        var guardTargetName = "自己";
+        if (bullGhost)
         {
-            if (!SuperAiAnyAllyMissingMagicGuard())
-            {
-                return false;
-            }
-
-            int chosenIdx;
-            int chosenSkill;
-            if (!TryPickGoldSilverMagicGuardCaster(out chosenIdx, out chosenSkill))
-            {
-                if (IsDesignatedPartyInvalidCaster(player))
-                {
-                    WriteLog("goldsilver magicGuard: no caster for 60 or 56");
-                }
-
-                return false;
-            }
-
-            if (player.Idx != chosenIdx)
-            {
-                return false;
-            }
-
-            skillId = chosenSkill;
-            skillKw = chosenSkill == SuperAiSkillIdMagicRebound ? "魔法反弹" : "魔法无效";
+            EnsureBullGhostAtkGuardPlan();
+        }
+        else if (goldSilver)
+        {
+            EnsureGoldSilverMagicGuardPlan();
         }
         else
         {
-            if (!SuperAiAnyAllyPlayerMissingBuff(buffFlag))
-            {
-                return false;
-            }
-
-            if (!IsDesignatedPartyInvalidCaster(player))
-            {
-                return false;
-            }
+            return false;
         }
+
+        int chosenSkill;
+        if (!_goldSilverGuardTargetByCaster.TryGetValue(player.Idx, out guardTargetIdx)
+            || !_goldSilverGuardSkillByCaster.TryGetValue(player.Idx, out chosenSkill))
+        {
+            return false;
+        }
+
+        skillId = chosenSkill;
+        if (chosenSkill == SuperAiSkillIdMagicRebound)
+        {
+            skillKw = "魔法反弹";
+        }
+        else if (chosenSkill == SuperAiSkillIdAtkRebound)
+        {
+            skillKw = "攻击反弹";
+        }
+        else if (chosenSkill == SuperAiSkillIdAtkInvalid)
+        {
+            skillKw = "攻击无效";
+        }
+        else
+        {
+            skillKw = "魔法无效";
+        }
+
+        SuperAiUnitSnap guardTarget;
+        if (!TryFindSuperAiUnitByIdx(guardTargetIdx, out guardTarget) || guardTarget.Hp <= 0)
+        {
+            return false;
+        }
+
+        guardTargetName = guardTarget.Name ?? "?";
+        guardTargetIdx = guardTarget.Idx;
 
         var mp = ResolveSuperAiPlayerMp(player);
         int skillIndex;
@@ -16802,13 +18783,22 @@ public static partial class SeqChapterTestUi
 
         var battle = Convert.ToInt32(GetStaticMember("BattleDataHolder", "BattleIndex") ?? -1);
         var turn = GetSuperAiBattleTurn();
-        var alreadySent = _partyInvalidLiveSend
-                          && _partyInvalidEmittedBattle == battle
-                          && _partyInvalidEmittedTurn == turn
-                          && (_partyInvalidEmittedSkill == skillId
-                              || (goldSilver
-                                  && (_partyInvalidEmittedSkill == SuperAiSkillIdMagicInvalid
-                                      || _partyInvalidEmittedSkill == SuperAiSkillIdMagicRebound)));
+        // 同进程多号都会进这个钩子。按技能挡一次会把后面的人全部吃掉，最后只剩队长那一发。
+        if (_goldSilverGuardSentBattle != battle || _goldSilverGuardSentTurn != turn)
+        {
+            _goldSilverGuardSentBattle = battle;
+            _goldSilverGuardSentTurn = turn;
+            _goldSilverGuardSentCasters.Clear();
+        }
+
+        var alreadySent = _partyInvalidLiveSend && _goldSilverGuardSentCasters.Contains(player.Idx);
+        if (alreadySent)
+        {
+            WriteLog(logTag + " skip duplicate "
+                     + (player.Name ?? "?") + "#" + player.Idx
+                     + " →" + guardTargetName + "#" + guardTargetIdx);
+        }
+
         if (alreadySent)
         {
             return false;
@@ -16818,14 +18808,14 @@ public static partial class SeqChapterTestUi
         _partyInvalidClaimTurn = turn;
         _partyInvalidClaimSkill = skillId;
         _partyInvalidClaimIdx = player.Idx;
+        _partyInvalidClaimTargetIdx = guardTargetIdx;
 
         str = "S|" + SuperAiHex(skillIndex) + "|" + SuperAiHex(techIndex) + "|"
-              + SuperAiHex(player.Idx);
+              + SuperAiHex(guardTargetIdx);
         _partyInvalidArmedStr = str;
-        label = skillName + "L" + level + "→全体(自己#" + player.Idx + ")";
+        label = skillName + "L" + level + "→" + guardTargetName + "#" + guardTargetIdx;
         WriteLog(logTag + " party OK " + label + " magic#" + skillIndex
-                 + " tech=" + techIndex + " mp=" + mp + " turn=" + turn
-                 + " (single→aoe by hook if on)");
+                 + " tech=" + techIndex + " mp=" + mp + " turn=" + turn);
         return true;
     }
 
@@ -16882,32 +18872,6 @@ public static partial class SeqChapterTestUi
         return false;
     }
 
-    /// <summary>能行动的非传教里，站位序号最小的那一个负责攻无/魔无。</summary>
-    private static bool IsDesignatedPartyInvalidCaster(SuperAiUnitSnap player)
-    {
-        var best = int.MaxValue;
-        for (var i = 0; i < _superAiUnits.Count; i++)
-        {
-            var u = _superAiUnits[i];
-            if (!u.Mine || !u.IsPlayer || u.Hp <= 0 || (u.Bc & 2L) != 0 || u.Unable)
-            {
-                continue;
-            }
-
-            if (IsSuperAiPriestJob(u))
-            {
-                continue;
-            }
-
-            if (u.Idx < best)
-            {
-                best = u.Idx;
-            }
-        }
-
-        return best != int.MaxValue && player.Idx == best;
-    }
-
     /// <summary>存活人物既没有魔法无效，也没有魔法反弹。</summary>
     private static bool SuperAiAnyAllyMissingMagicGuard()
     {
@@ -16929,17 +18893,205 @@ public static partial class SeqChapterTestUi
         return false;
     }
 
-    /// <summary>非传教按站位从前往后。这一位能放魔法无效或魔法反弹就用他，无效优先。</summary>
-    private static bool TryPickGoldSilverMagicGuardCaster(out int idx, out int skillId)
+    /// <summary>
+    /// 牛鬼：能放的非传教都进名单。缺攻无/攻反的单位先人、再宠，全队错开。
+    /// 读不到状态就当这层已经被消耗，下一回合继续按这个顺序套。
+    /// </summary>
+    private static void EnsureBullGhostAtkGuardPlan()
     {
-        idx = -1;
-        skillId = -1;
-        var best = int.MaxValue;
-        var bestSkill = -1;
+        var battle = Convert.ToInt32(GetStaticMember("BattleDataHolder", "BattleIndex") ?? -1);
+        var turn = GetSuperAiBattleTurn();
+        if (battle == _goldSilverGuardPlanBattle && turn == _goldSilverGuardPlanTurn)
+        {
+            return;
+        }
+
+        _goldSilverGuardPlanBattle = battle;
+        _goldSilverGuardPlanTurn = turn;
+        _goldSilverGuardTargetByCaster.Clear();
+        _goldSilverGuardSkillByCaster.Clear();
+        if (_superAiSpecialRuleId != SuperAiSpecialIdBullGhost || !_superAiIsBossBattle)
+        {
+            return;
+        }
+
+        _partyGuardLogTag = "bullghost atkGuard";
+        var allyBc = new StringBuilder();
+        var needyPets = new List<SuperAiUnitSnap>();
+        var needyPlayers = new List<SuperAiUnitSnap>();
+        var casters = new List<SuperAiUnitSnap>();
+        var skillByIdx = new Dictionary<int, int>();
         for (var i = 0; i < _superAiUnits.Count; i++)
         {
             var u = _superAiUnits[i];
-            if (!IsGoldSilverMagicGuardCandidate(u) || u.Idx >= best)
+            if (!u.Mine || u.Hp <= 0 || (u.Bc & 2L) != 0)
+            {
+                continue;
+            }
+
+            var hasAtkInvalid = (u.Bc & BcAtkInvalid) != 0;
+            var hasAtkRebound = (u.Bc & BcAtkRebound) != 0;
+            if (allyBc.Length > 0)
+            {
+                allyBc.Append("；");
+            }
+
+            allyBc.Append((u.IsPlayer ? "人" : "宠") + (u.Name ?? "?") + "#" + u.Idx
+                          + " bc=0x" + u.Bc.ToString("X")
+                          + " 攻无=" + (hasAtkInvalid ? "1" : "0")
+                          + " 攻反=" + (hasAtkRebound ? "1" : "0"));
+            if (!hasAtkInvalid && !hasAtkRebound)
+            {
+                if (u.IsPlayer)
+                {
+                    needyPlayers.Add(u);
+                }
+                else
+                {
+                    needyPets.Add(u);
+                }
+            }
+
+            if (!IsGoldSilverMagicGuardCandidate(u))
+            {
+                continue;
+            }
+
+            var skill = 0;
+            if (CanCastSuperAiPlayerSkill(u, SuperAiSkillIdAtkInvalid))
+            {
+                skill = SuperAiSkillIdAtkInvalid;
+            }
+            else if (CanCastSuperAiPlayerSkill(u, SuperAiSkillIdAtkRebound))
+            {
+                skill = SuperAiSkillIdAtkRebound;
+            }
+
+            if (skill == 0)
+            {
+                continue;
+            }
+
+            casters.Add(u);
+            skillByIdx[u.Idx] = skill;
+        }
+
+        WriteLog("bullghost atkGuard allies " + allyBc);
+        if ((needyPets.Count == 0 && needyPlayers.Count == 0) || casters.Count == 0)
+        {
+            WriteLog("bullghost atkGuard plan none pets=" + needyPets.Count
+                     + " players=" + needyPlayers.Count + " casters=" + casters.Count);
+            return;
+        }
+
+        needyPets.Sort((a, b) => a.Idx.CompareTo(b.Idx));
+        needyPlayers.Sort((a, b) => a.Idx.CompareTo(b.Idx));
+        casters.Sort((a, b) => a.Idx.CompareTo(b.Idx));
+        var taken = new HashSet<int>();
+        var waiting = AssignGoldSilverGuardQueue(casters, needyPlayers, taken, "人", skillByIdx);
+        waiting = AssignGoldSilverGuardQueue(waiting, needyPets, taken, "宠", skillByIdx);
+        if (waiting.Count > 0)
+        {
+            var pool = new List<SuperAiUnitSnap>();
+            AppendGoldSilverNeedy(pool, needyPlayers, null);
+            AppendGoldSilverNeedy(pool, needyPets, null);
+            for (var i = 0; i < waiting.Count && pool.Count > 0; i++)
+            {
+                var target = pool[i % pool.Count];
+                var kind = target.IsPlayer ? "人" : "宠";
+                AssignGoldSilverGuard(waiting[i], target, kind + "再分", skillByIdx);
+            }
+        }
+
+        var note = new StringBuilder();
+        for (var i = 0; i < casters.Count; i++)
+        {
+            int targetIdx;
+            if (!_goldSilverGuardTargetByCaster.TryGetValue(casters[i].Idx, out targetIdx))
+            {
+                continue;
+            }
+
+            SuperAiUnitSnap target;
+            var targetName = "#" + targetIdx;
+            if (TryFindSuperAiUnitByIdx(targetIdx, out target))
+            {
+                targetName = (target.Name ?? "?") + "#" + target.Idx;
+            }
+
+            if (note.Length > 0)
+            {
+                note.Append("；");
+            }
+
+            note.Append((casters[i].Name ?? ("#" + casters[i].Idx)) + "→" + targetName);
+        }
+
+        WriteLog("bullghost atkGuard plan players=" + needyPlayers.Count
+                 + " pets=" + needyPets.Count
+                 + " casters=" + casters.Count + " " + note);
+    }
+
+    /// <summary>
+    /// 金银角：能放的非传教都进名单。缺魔无/魔反的单位按己宠、他宠、人全队错开。
+    /// 读不到状态就当这层已经被消耗，下一回合继续按这个顺序套。
+    /// </summary>
+    private static void EnsureGoldSilverMagicGuardPlan()
+    {
+        var battle = Convert.ToInt32(GetStaticMember("BattleDataHolder", "BattleIndex") ?? -1);
+        var turn = GetSuperAiBattleTurn();
+        if (battle == _goldSilverGuardPlanBattle && turn == _goldSilverGuardPlanTurn)
+        {
+            return;
+        }
+
+        _goldSilverGuardPlanBattle = battle;
+        _goldSilverGuardPlanTurn = turn;
+        _goldSilverGuardTargetByCaster.Clear();
+        _goldSilverGuardSkillByCaster.Clear();
+        if (_superAiSpecialRuleId != SuperAiSpecialIdGoldSilver || !_superAiIsBossBattle)
+        {
+            return;
+        }
+
+        _partyGuardLogTag = "goldsilver magicGuard";
+        var allyBc = new StringBuilder();
+        var needyPets = new List<SuperAiUnitSnap>();
+        var needyPlayers = new List<SuperAiUnitSnap>();
+        var casters = new List<SuperAiUnitSnap>();
+        var skillByIdx = new Dictionary<int, int>();
+        for (var i = 0; i < _superAiUnits.Count; i++)
+        {
+            var u = _superAiUnits[i];
+            if (!u.Mine || u.Hp <= 0 || (u.Bc & 2L) != 0)
+            {
+                continue;
+            }
+
+            var hasMagicInvalid = (u.Bc & BcMagicInvalid) != 0;
+            var hasMagicRebound = (u.Bc & BcMagicRebound) != 0;
+            if (allyBc.Length > 0)
+            {
+                allyBc.Append("；");
+            }
+
+            allyBc.Append((u.IsPlayer ? "人" : "宠") + (u.Name ?? "?") + "#" + u.Idx
+                          + " bc=0x" + u.Bc.ToString("X")
+                          + " 魔无=" + (hasMagicInvalid ? "1" : "0")
+                          + " 魔反=" + (hasMagicRebound ? "1" : "0"));
+            if (!hasMagicInvalid && !hasMagicRebound)
+            {
+                if (u.IsPlayer)
+                {
+                    needyPlayers.Add(u);
+                }
+                else
+                {
+                    needyPets.Add(u);
+                }
+            }
+
+            if (!IsGoldSilverMagicGuardCandidate(u))
             {
                 continue;
             }
@@ -16959,18 +19111,192 @@ public static partial class SeqChapterTestUi
                 continue;
             }
 
-            best = u.Idx;
-            bestSkill = skill;
+            casters.Add(u);
+            skillByIdx[u.Idx] = skill;
         }
 
-        if (bestSkill < 0)
+        WriteLog("goldsilver magicGuard allies " + allyBc);
+        if ((needyPets.Count == 0 && needyPlayers.Count == 0) || casters.Count == 0)
         {
-            return false;
+            WriteLog("goldsilver magicGuard plan none pets=" + needyPets.Count
+                     + " players=" + needyPlayers.Count + " casters=" + casters.Count);
+            return;
         }
 
-        idx = best;
-        skillId = bestSkill;
-        return true;
+        needyPets.Sort((a, b) => a.Idx.CompareTo(b.Idx));
+        needyPlayers.Sort((a, b) => a.Idx.CompareTo(b.Idx));
+        casters.Sort((a, b) => a.Idx.CompareTo(b.Idx));
+        var taken = new HashSet<int>();
+        var waiting = new List<SuperAiUnitSnap>();
+        for (var i = 0; i < casters.Count; i++)
+        {
+            SuperAiUnitSnap ownPet;
+            if (TryFindGoldSilverOwnPet(casters[i], out ownPet)
+                && GoldSilverNeedsMagicGuard(ownPet)
+                && taken.Add(ownPet.Idx))
+            {
+                AssignGoldSilverGuard(casters[i], ownPet, "己宠", skillByIdx);
+            }
+            else
+            {
+                waiting.Add(casters[i]);
+            }
+        }
+
+        waiting = AssignGoldSilverGuardQueue(waiting, needyPets, taken, "他宠", skillByIdx);
+        waiting = AssignGoldSilverGuardQueue(waiting, needyPlayers, taken, "人", skillByIdx);
+        if (waiting.Count > 0)
+        {
+            var pool = new List<SuperAiUnitSnap>();
+            AppendGoldSilverNeedy(pool, needyPets, null);
+            AppendGoldSilverNeedy(pool, needyPlayers, null);
+            for (var i = 0; i < waiting.Count && pool.Count > 0; i++)
+            {
+                var target = pool[i % pool.Count];
+                var kind = target.IsPlayer ? "人" : "宠";
+                AssignGoldSilverGuard(waiting[i], target, kind + "再分", skillByIdx);
+            }
+        }
+
+        var note = new StringBuilder();
+        for (var i = 0; i < casters.Count; i++)
+        {
+            int targetIdx;
+            if (!_goldSilverGuardTargetByCaster.TryGetValue(casters[i].Idx, out targetIdx))
+            {
+                continue;
+            }
+
+            SuperAiUnitSnap target;
+            var targetName = "#" + targetIdx;
+            if (TryFindSuperAiUnitByIdx(targetIdx, out target))
+            {
+                targetName = (target.Name ?? "?") + "#" + target.Idx;
+            }
+
+            if (note.Length > 0)
+            {
+                note.Append("；");
+            }
+
+            note.Append((casters[i].Name ?? ("#" + casters[i].Idx)) + "→" + targetName);
+        }
+
+        WriteLog("goldsilver magicGuard plan pets=" + needyPets.Count
+                 + " players=" + needyPlayers.Count
+                 + " casters=" + casters.Count + " " + note);
+    }
+
+    private static bool GoldSilverNeedsMagicGuard(SuperAiUnitSnap u)
+    {
+        return u.Hp > 0
+               && (u.Bc & 2L) == 0
+               && (u.Bc & (BcMagicInvalid | BcMagicRebound)) == 0;
+    }
+
+    private static bool TryFindGoldSilverOwnPet(SuperAiUnitSnap caster, out SuperAiUnitSnap pet)
+    {
+        pet = default(SuperAiUnitSnap);
+        for (var i = 0; i < _superAiUnits.Count; i++)
+        {
+            var u = _superAiUnits[i];
+            if (!u.Mine || u.IsPlayer || u.Hp <= 0 || (u.Bc & 2L) != 0)
+            {
+                continue;
+            }
+
+            if (!IsSuperAiSameColumnPair(caster.Idx, u.Idx))
+            {
+                continue;
+            }
+
+            pet = u;
+            return true;
+        }
+
+        return false;
+    }
+
+    private static void AppendGoldSilverNeedy(
+        List<SuperAiUnitSnap> dest, List<SuperAiUnitSnap> src, HashSet<int> taken)
+    {
+        for (var i = 0; i < src.Count; i++)
+        {
+            if (taken != null && taken.Contains(src[i].Idx))
+            {
+                continue;
+            }
+
+            dest.Add(src[i]);
+        }
+    }
+
+    private static List<SuperAiUnitSnap> AssignGoldSilverGuardQueue(
+        List<SuperAiUnitSnap> casters,
+        List<SuperAiUnitSnap> targets,
+        HashSet<int> taken,
+        string kind,
+        Dictionary<int, int> skillByIdx)
+    {
+        var left = new List<SuperAiUnitSnap>();
+        var queue = new List<SuperAiUnitSnap>();
+        AppendGoldSilverNeedy(queue, targets, taken);
+        var n = 0;
+        for (var i = 0; i < casters.Count; i++)
+        {
+            if (n >= queue.Count)
+            {
+                left.Add(casters[i]);
+                continue;
+            }
+
+            var target = queue[n++];
+            taken.Add(target.Idx);
+            AssignGoldSilverGuard(casters[i], target, kind, skillByIdx);
+        }
+
+        return left;
+    }
+
+    private static void AssignGoldSilverGuard(
+        SuperAiUnitSnap caster,
+        SuperAiUnitSnap target,
+        string kind,
+        Dictionary<int, int> skillByIdx)
+    {
+        int skill;
+        if (!skillByIdx.TryGetValue(caster.Idx, out skill))
+        {
+            return;
+        }
+
+        _goldSilverGuardTargetByCaster[caster.Idx] = target.Idx;
+        _goldSilverGuardSkillByCaster[caster.Idx] = skill;
+        WriteLog(_partyGuardLogTag + " assign " + kind + " "
+                 + (caster.Name ?? ("#" + caster.Idx)) + "→"
+                 + (target.Name ?? ("#" + target.Idx)) + "#" + target.Idx);
+    }
+
+    private static void NoteGoldSilverGuardSent(int casterIdx, int targetIdx)
+    {
+        var battle = Convert.ToInt32(GetStaticMember("BattleDataHolder", "BattleIndex") ?? -1);
+        var turn = GetSuperAiBattleTurn();
+        if (_goldSilverGuardSentBattle != battle || _goldSilverGuardSentTurn != turn)
+        {
+            _goldSilverGuardSentBattle = battle;
+            _goldSilverGuardSentTurn = turn;
+            _goldSilverGuardSentCasters.Clear();
+        }
+
+        if (casterIdx >= 0)
+        {
+            _goldSilverGuardSentCasters.Add(casterIdx);
+        }
+
+        var sentTag = _superAiSpecialRuleId == SuperAiSpecialIdBullGhost
+            ? "bullghost atkInvalid"
+            : "goldsilver magicInvalid";
+        WriteLog(sentTag + " sent caster#" + casterIdx + " target#" + targetIdx);
     }
 
     private static bool IsGoldSilverMagicGuardCandidate(SuperAiUnitSnap player)
@@ -17284,8 +19610,8 @@ public static partial class SeqChapterTestUi
     }
 
     /// <summary>
-    /// 金银角人物：魔法无效已由 <see cref="TryBuildSuperAiPartyInvalidPlayerCmd"/> 全队只放一人。
-    /// 没轮到的人交给血瓶或 VIP/自动。
+    /// 金银角人物：魔法无效已由 <see cref="TryBuildSuperAiPartyInvalidPlayerCmd"/> 按人分目标。
+    /// 没排上的人交给血瓶或 VIP/自动。
     /// </summary>
     private static bool TryBuildSuperAiGoldSilverPlayerCmd(
         SuperAiUnitSnap player, out string str, out string label)
@@ -17462,8 +19788,38 @@ public static partial class SeqChapterTestUi
         }
     }
 
+    /// <summary>攻反、攻无、魔反、魔无优先 2 级。没有 2 级或 2 级蓝不够时，用当前还能放的最高级。</summary>
+    private static bool IsSuperAiPreferLevelTwoSkill(int skillId)
+    {
+        return skillId == SuperAiSkillIdAtkRebound
+               || skillId == SuperAiSkillIdMagicRebound
+               || skillId == SuperAiSkillIdAtkInvalid
+               || skillId == SuperAiSkillIdMagicInvalid;
+    }
+
+    /// <summary>优先 2 级。没有 2 级，或 2 级蓝不够时，用当前还能放的最高级。</summary>
+    private static bool SuperAiPreferThisSkillLevel(int lv, int bestLv, bool bestIsPreferred)
+    {
+        if (lv < 1)
+        {
+            return false;
+        }
+
+        if (lv == SuperAiPreferSkillLevel)
+        {
+            return true;
+        }
+
+        if (bestIsPreferred)
+        {
+            return false;
+        }
+
+        return lv > bestLv;
+    }
+
     /// <summary>
-    /// 人物技能：SkillId 或名称命中；pass0=Use+Flg，pass1=仅 Use；取最高可用等级。
+    /// 人物技能：SkillId 或名称命中；pass0=Use+Flg，pass1=仅 Use。攻反/攻无/魔反/魔无优先 2 级，其余取最高可用等级。
     /// </summary>
     private static bool TryResolveSuperAiPlayerSkillByIdOrName(
         string uid, int currentMp, int skillId, string nameKeyword,
@@ -17476,7 +19832,7 @@ public static partial class SeqChapterTestUi
     }
 
     /// <summary>
-    /// 人物技能：SkillId 或名称命中；pass0=Use+Flg，pass1=仅 Use；取最高可用等级。
+    /// 人物技能：SkillId 或名称命中；pass0=Use+Flg，pass1=仅 Use。攻反/攻无/魔反/魔无优先 2 级，其余取最高可用等级。
     /// targetFlags = 选中 tech 的 Target（用于 SIDE/ALL 等发包目标换算）。
     /// </summary>
     private static bool TryResolveSuperAiPlayerSkillByIdOrName(
@@ -17558,6 +19914,7 @@ public static partial class SeqChapterTestUi
                     }
 
                     var bestLv = -1;
+                    var bestIsPreferred = false;
                     var bestTechIndex = -1;
                     var bestFlags = 0;
                     var bestName = string.IsNullOrEmpty(mname) ? (nameKeyword ?? "") : mname;
@@ -17583,7 +19940,17 @@ public static partial class SeqChapterTestUi
                         }
 
                         var lv = Convert.ToInt32(GetMember(tech, "Level") ?? GetMember(tech, "level") ?? (ti + 1));
-                        if (lv < 1 || lv < bestLv)
+                        var preferTwo = IsSuperAiPreferLevelTwoSkill(skillId);
+                        if (preferTwo)
+                        {
+                            if (!SuperAiPreferThisSkillLevel(lv, bestLv, bestIsPreferred))
+                            {
+                                continue;
+                            }
+
+                            bestIsPreferred = lv == SuperAiPreferSkillLevel;
+                        }
+                        else if (lv < 1 || lv < bestLv)
                         {
                             continue;
                         }
@@ -17976,7 +20343,8 @@ public static partial class SeqChapterTestUi
     /// </summary>
     private static bool TryResolveSuperAiKnightHonorSkill(
         string uid, int currentMp,
-        out int skillIndex, out int techIndex, out int targetFlags, out string skillName)
+        out int skillIndex, out int techIndex, out int targetFlags, out string skillName,
+        bool quiet = false)
     {
         skillIndex = -1;
         techIndex = -1;
@@ -17992,7 +20360,11 @@ public static partial class SeqChapterTestUi
             var slots = new List<KeyValuePair<int, object>>();
             if (!TryGetPlayerMagicSlots(uid, slots))
             {
-                WriteLog("SuperAI knight honor: MagicDatas null uid=" + uid);
+                if (!quiet)
+                {
+                    WriteLog("SuperAI knight honor: MagicDatas null uid=" + uid);
+                }
+
                 return false;
             }
 
@@ -18041,7 +20413,11 @@ public static partial class SeqChapterTestUi
                     if (Convert.ToBoolean(GetMember(magic, "forgetInBatlle") ?? false)
                         || Convert.ToBoolean(GetMember(magic, "isCD") ?? false))
                     {
-                        WriteLog("SuperAI knight honor: skill sid=" + sid + " forget/CD");
+                        if (!quiet)
+                        {
+                            WriteLog("SuperAI knight honor: skill sid=" + sid + " forget/CD");
+                        }
+
                         continue;
                     }
 
@@ -18106,18 +20482,28 @@ public static partial class SeqChapterTestUi
                         targetFlags = BtTargetInMe | BtTargetInFriend;
                     }
 
-                    WriteLog("SuperAI knight honor OK sid=" + sid + " magic#" + slotIndex
-                             + " tech=" + techIndex + " flags=0x" + targetFlags.ToString("X")
-                             + " pass=" + pass + " name=" + skillName);
+                    if (!quiet)
+                    {
+                        WriteLog("SuperAI knight honor OK sid=" + sid + " magic#" + slotIndex
+                                 + " tech=" + techIndex + " flags=0x" + targetFlags.ToString("X")
+                                 + " pass=" + pass + " name=" + skillName);
+                    }
+
                     return true;
                 }
             }
 
-            WriteLog("SuperAI knight honor: not in Magic list uid=" + uid + " mp=" + currentMp);
+            if (!quiet)
+            {
+                WriteLog("SuperAI knight honor: not in Magic list uid=" + uid + " mp=" + currentMp);
+            }
         }
         catch (Exception ex)
         {
-            WriteLog("TryResolveSuperAiKnightHonorSkill EX: " + RootMessage(ex));
+            if (!quiet)
+            {
+                WriteLog("TryResolveSuperAiKnightHonorSkill EX: " + RootMessage(ex));
+            }
         }
 
         return false;
@@ -18671,6 +21057,7 @@ public static partial class SeqChapterTestUi
                 }
 
                 var bestLv = -1;
+                var bestIsPreferred = false;
                 var bestTechIndex = -1;
                 for (var ti = 0; ti < techs.Count; ti++)
                 {
@@ -18694,7 +21081,17 @@ public static partial class SeqChapterTestUi
                     }
 
                     var lv = Convert.ToInt32(GetMember(tech, "Level") ?? GetMember(tech, "level") ?? (ti + 1));
-                    if (lv < bestLv)
+                    var preferTwo = IsSuperAiPreferLevelTwoSkill(skillId);
+                    if (preferTwo)
+                    {
+                        if (!SuperAiPreferThisSkillLevel(lv, bestLv, bestIsPreferred))
+                        {
+                            continue;
+                        }
+
+                        bestIsPreferred = lv == SuperAiPreferSkillLevel;
+                    }
+                    else if (lv < bestLv)
                     {
                         continue;
                     }
@@ -20904,125 +23301,96 @@ public static partial class SeqChapterTestUi
         float r, float g, float b, string label, Action onClick)
     {
         var go = CreateUiChild(_bodyRoot, name, rtType);
-        SetAnchoredTop(RequireRect(go, id), x, y, 250f, 38f);
+        SetAnchoredTop(RequireRect(go, id), x, y, 268f, 32f);
         var img = AddComp(go, "UnityEngine.UI.Image");
         SetColor(img, r, g, b, 1f);
         var lab = CreateUiChild(go, "L", rtType);
         StretchFull(RequireRect(lab, id + "l"));
-        SetText(AddText(lab), label, 14);
+        SetText(AddText(lab), label, 13);
         BindButton(go, img, onClick);
     }
 
     private static void BuildScriptBody()
     {
         var rtType = RequireType("UnityEngine.RectTransform");
-        const float leftX = -130f;
-        const float rightX = 130f;
-        const float row0 = -48f;
-        const float rowStep = 46f;
+        const float leftX = -140f;
+        const float rightX = 140f;
+        const float rowH = 34f;
 
         var hint = CreateUiChild(_bodyRoot, "Hint", rtType);
-        SetAnchoredTop(RequireRect(hint, "hs"), 0f, -4f, 540f, 40f);
-        SetText(
-            AddText(hint),
-            "简单脚本：左右两排点按钮。",
-            12);
+        SetAnchoredTop(RequireRect(hint, "hs"), 0f, -8f, 540f, 28f);
+        SetText(AddText(hint), "点一下开或停。正在跑的显示在下方。", 13);
 
-        AddScriptColButton(rtType, "Daily", "db", leftX, row0,
-            0.2f, 0.4f, 0.55f, "做日常（开/停）", RunDailyClaim);
-        AddScriptColButton(rtType, "Gift", "gb", rightX, row0,
-            0.45f, 0.32f, 0.18f, "礼包码（开/停）", RunGiftClaim);
+        var y = -42f;
+        var col = 0;
+        Action<string, string, float, float, float, string, Action> place = (name, id, r, g, b, label, onClick) =>
+        {
+            AddScriptColButton(rtType, name, id, col == 0 ? leftX : rightX, y, r, g, b, label, onClick);
+            col++;
+            if (col >= 2)
+            {
+                col = 0;
+                y -= rowH;
+            }
+        };
 
-        AddScriptColButton(
-            rtType, "AreaExtractNow", "aen", leftX, row0 - rowStep,
-            0.18f, 0.42f, 0.38f,
+        place("Daily", "db", 0.2f, 0.4f, 0.55f, "做日常（开/停）", RunDailyClaim);
+        place("BattlePass", "bpw", 0.28f, 0.48f, 0.32f, "一键领取战令", RunClaimBattlePass);
+        place("LevelGift", "lvg", 0.22f, 0.55f, 0.42f, "领取等级礼包", RunClaimLevelGift);
+        // 集字活动暂停，不放「一键领字」。
+        place("Gift", "gb", 0.45f, 0.32f, 0.18f, "礼包码（开/停）", RunGiftClaim);
+        place(
+            "AreaExtractNow", "aen", 0.18f, 0.42f, 0.38f,
             IsAreaExtractScriptLoopOn() ? "提取采集物（停止）" : "提取采集物",
             ToggleAreaExtractScript);
-        AddScriptColButton(rtType, "UseBagItems", "ubi", rightX, row0 - rowStep,
-            0.50f, 0.28f, 0.22f, "用背包道具（开/停）", RunUseBagItems);
-
-        AddScriptColButton(rtType, "AutoPoint", "apb", leftX, row0 - rowStep * 2,
-            0.55f, 0.35f, 0.65f, "一键加点", RunAutoPoint);
-        AddScriptColButton(rtType, "ForceClose4", "fc4", rightX, row0 - rowStep * 2,
-            0.55f, 0.22f, 0.22f, "一键断线", RunForceDisconnectClose4);
-        // 一键命名：入口隐藏（逻辑保留）
-
-        AddScriptColButton(
-            rtType, "JunkDrop", "jdb", leftX, row0 - rowStep * 3,
-            0.48f, 0.28f, 0.22f,
+        place("UseBagItems", "ubi", 0.50f, 0.28f, 0.22f, "用背包道具（开/停）", RunUseBagItems);
+        place("AutoPoint", "apb", 0.55f, 0.35f, 0.65f, "一键加点", RunAutoPoint);
+        place("ForceClose4", "fc4", 0.55f, 0.22f, 0.22f, "一键断线", RunForceDisconnectClose4);
+        place(
+            "JunkDrop", "jdb", 0.48f, 0.28f, 0.22f,
             _junkDropActive ? "一键丢弃（停止）" : "一键丢弃（开/停）",
             ToggleJunkDrop);
-
-        // 开书：入口隐藏（逻辑保留）
-
-        AddScriptColButton(
-            rtType, "BanshanTest", "bst", rightX, row0 - rowStep * 4,
-            0.32f, 0.36f, 0.55f,
-            _banshanTestActive ? "半山测试（停止）" : "半山测试",
-            ToggleBanshanTest);
-
-        AddScriptColButton(
-            rtType, "FloraHealTest", "fht", rightX, row0 - rowStep * 3,
-            0.22f, 0.48f, 0.40f,
+        place(
+            "PetCompose", "pec", 0.42f, 0.36f, 0.22f,
+            _petComposeActive ? "一键合成宠装（停止）" : "一键合成宠装（开/停）",
+            TogglePetEquipCompose);
+        place(
+            "FloraHealTest", "fht", 0.22f, 0.48f, 0.40f,
             _floraHealActive ? "法兰治疗（停止）" : "法兰治疗测试",
             ToggleFloraHeal);
-
-        AddScriptColButton(
-            rtType, "WarpWait", "wex", leftX, row0 - rowStep * 4,
-            0.42f, 0.28f, 0.18f,
+        place(
+            "BanshanTest", "bst", 0.32f, 0.36f, 0.55f,
+            _banshanTestActive ? "半山测试（停止）" : "半山测试",
+            ToggleBanshanTest);
+        place(
+            "WarpWait", "wex", 0.42f, 0.28f, 0.18f,
             _warpWaitActive ? "循环等待传送（停止）" : "循环等待传送",
             ToggleWarpWait);
-
         if (EnableDojoRunScript)
         {
-            AddScriptColButton(
-                rtType, "DojoRun", "djr", rightX, row0 - rowStep * 5,
-                0.40f, 0.32f, 0.22f,
+            place(
+                "DojoRun", "djr", 0.40f, 0.32f, 0.22f,
                 _dojoRunActive ? "百人道场（停止）" : "百人道场",
                 ToggleDojoRun);
         }
 
-        AddScriptColButton(
-            rtType, "DojoHell", "djh", leftX, row0 - rowStep * 6,
-            0.36f, 0.18f, 0.42f,
+        place(
+            "DojoHell", "djh", 0.36f, 0.18f, 0.42f,
             _dojoHellActive ? "噩梦百人（停止）" : "噩梦百人",
             ToggleDojoHell);
+        if (EnableBaptismNecklace)
+        {
+            place(
+                "StoreTrialProof", "stp", 0.28f, 0.45f, 0.38f,
+                _baptismNeckActive ? "循环洗礼项链（停止）" : "循环洗礼项链",
+                ToggleBaptismNecklace);
+        }
 
-        AddScriptColButton(
-            rtType, "BrawlSign", "brs", rightX, row0 - rowStep * 6,
-            0.55f, 0.22f, 0.18f,
-            _brawlSignActive ? "大乱斗报名（停止）" : "大乱斗报名",
-            ToggleBrawlSign);
-
-        AddScriptColButton(
-            rtType, "MoneyFarm", "mf", leftX, row0 - rowStep * 7,
-            0.18f, 0.42f, 0.28f,
-            _moneyFarmActive ? "自动打钱（停止）" : "自动打钱",
-            ToggleMoneyFarm);
-
-        AddScriptColButton(
-            rtType, "CrystalChallenge", "crc", rightX, row0 - rowStep * 7,
-            0.20f, 0.38f, 0.62f,
-            _crystalChallengeActive ? "自动打挑战（停止）" : "自动打挑战",
-            ToggleCrystalChallenge);
-
-        AddScriptColButton(
-            rtType, "SaveGold", "svg", leftX, row0 - rowStep * 8,
-            0.45f, 0.38f, 0.16f,
-            _saveGoldActive ? "存钱（停止）" : "存钱",
-            ToggleSaveGold);
-
-        AddScriptColButton(
-            rtType, "EnchantStone", "ess", rightX, row0 - rowStep * 8,
-            0.38f, 0.42f, 0.28f,
-            _enchantStoneActive ? "附魔石整理（停止）" : "附魔石整理",
-            ToggleEnchantStoneSort);
-
-        AddScriptColButton(
-            rtType, "StoreTrialProof", "stp", leftX, row0 - rowStep * 5,
-            0.28f, 0.45f, 0.38f,
-            "存入试炼通过证明",
-            RunStoreTrialPassProof);
+        place("OreBarTest", "obt", 0.55f, 0.38f, 0.18f, "交换矿条", StartOreBarTest);
+        place(
+            "BuySugar", "bsg", 0.62f, 0.42f, 0.22f,
+            _sugarActive ? "买糖（停止）" : "买糖",
+            ToggleBuySugar);
 
         _fullScriptStatusText = null;
         _petNamerStatusText = null;
@@ -21069,6 +23437,106 @@ public static partial class SeqChapterTestUi
     /// <summary>仅显示当前正在跑、且原本就有提示语的脚本；没有就不显示。</summary>
     private static string FormatActiveScriptRunStatus()
     {
+        if (_sugarActive)
+        {
+            return "买糖: " + (_sugarNote ?? "");
+        }
+
+        if (_petSplitActive)
+        {
+            return "分宠: " + (_petSplitNote ?? "");
+        }
+
+        if (_hangNavActive)
+        {
+            return "挂机与传送: " + (_hangNavNote ?? "");
+        }
+
+        if (_navGoActive)
+        {
+            return "导航: " + (_navGoNote ?? "");
+        }
+
+        if (_sellStoneActive)
+        {
+            return "无月卡卖石头: " + (_sellStoneNote ?? "");
+        }
+
+        if (_hpPoolActive)
+        {
+            return "打开血魔池: " + (_hpPoolNote ?? "");
+        }
+
+        if (_bagExpandActive)
+        {
+            return "一键开背包: " + (_bagExpandNote ?? "");
+        }
+
+        if (_jobUpgradeActive)
+        {
+            return "一键进阶: " + (_jobUpgradeNote ?? "");
+        }
+
+        if (_guildOpActive)
+        {
+            return GuildOpTitle() + ": " + (_guildOpNote ?? "");
+        }
+
+        if (_crystalElemActive)
+        {
+            return "改水晶元素: " + (_crystalElemNote ?? "");
+        }
+
+        if (_ninjaJobActive)
+        {
+            return "转职忍者: " + (_ninjaJobNote ?? "");
+        }
+
+        if (_stowDrvActive)
+        {
+            return "偷渡车头: " + (_stowDrvNote ?? "");
+        }
+
+        if (_stow2Active)
+        {
+            return "偷渡2车头: " + (_stow2Note ?? "");
+        }
+
+        if (_karaActive)
+        {
+            return "去克拉玛依: " + (_karaNote ?? "");
+        }
+
+        if (_skillLearnActive)
+        {
+            return "学技能: " + (_skillLearnNote ?? "");
+        }
+
+        if (_battlePassActive)
+        {
+            return "一键领取战令: " + (_battlePassNote ?? "");
+        }
+
+        if (_levelGiftActive)
+        {
+            return "领取等级礼包: " + (_levelGiftNote ?? "");
+        }
+
+        if (_collectWordActive)
+        {
+            return "一键领字: " + (_collectWordNote ?? "");
+        }
+
+        if (_giftCodeActive)
+        {
+            return "领礼包码: " + (_giftCodeNote ?? "");
+        }
+
+        if (_monthCardActive)
+        {
+            return "一键设置月卡: " + (_monthCardNote ?? "");
+        }
+
         if (_crystalChallengeActive)
         {
             return FormatCrystalChallengeStatus();
@@ -21077,6 +23545,11 @@ public static partial class SeqChapterTestUi
         if (_junkDropActive)
         {
             return FormatJunkDropStatus();
+        }
+
+        if (_petComposeActive)
+        {
+            return FormatPetEquipComposeStatus();
         }
 
         if (_openBookActive)
@@ -21114,6 +23587,11 @@ public static partial class SeqChapterTestUi
             return "大乱斗报名: " + BrawlPhaseName(_brawlSignPhase) + "\n" + (_brawlSignNote ?? "");
         }
 
+        if (_brownActive)
+        {
+            return "大布朗: " + (_brownPaused ? "已暂停 " : "") + (_brownNote ?? "");
+        }
+
         if (_moneyFarmActive)
         {
             return "自动打钱: " + (_moneyFarmNote ?? "");
@@ -21121,12 +23599,38 @@ public static partial class SeqChapterTestUi
 
         if (_saveGoldActive)
         {
-            return "存钱: " + (_saveGoldNote ?? "");
+            return (_saveGoldSplitEach > 0 ? "分钱: " : "存钱: ") + (_saveGoldNote ?? "");
+        }
+
+        if (_baptismNeckActive)
+        {
+            return BaptismNeckTitle + ": " + (_baptismNeckNote ?? "");
+        }
+
+        var coinExStatus = FormatCoinExchangeStatus();
+        if (!string.IsNullOrEmpty(coinExStatus))
+        {
+            return coinExStatus;
         }
 
         if (_enchantStoneActive)
         {
             return (_enchantStoneTitle ?? "超银汇聚") + ": " + (_enchantStoneNote ?? "");
+        }
+
+        if (_itemDistActive)
+        {
+            return "道具分发: " + (_itemDistNote ?? "");
+        }
+
+        if (_gem6Active)
+        {
+            return Gem6Title + ": " + (_gem6Note ?? "");
+        }
+
+        if (_freeResetActive)
+        {
+            return FreeResetTitle + ": " + (_freeResetNote ?? "");
         }
 
         if (_playerTradeActive)
@@ -21342,6 +23846,11 @@ public static partial class SeqChapterTestUi
 
     private static void ToggleCrystalChallenge()
     {
+        if (!EnablePrivateCrystalChallenge)
+        {
+            return;
+        }
+
         if (_crystalChallengeActive)
         {
             StopCrystalChallenge("已手动停止");
@@ -21355,6 +23864,12 @@ public static partial class SeqChapterTestUi
     /// <summary>中控指定水晶之地难度（1=50级 … 2=60级 … 6=100级）后开跑。成功以「已启动」开头。</summary>
     public static string TryStartCrystalChallengeFromControl(int difficulty)
     {
+        if (!EnablePrivateCrystalChallenge)
+        {
+            SetControlResult(false, "自动打挑战未开放");
+            return "自动打挑战未开放";
+        }
+
         if (difficulty < 1 || difficulty > CrystalChallengeDifficultyMax)
         {
             SetControlResult(false, "难度无效");
@@ -21402,7 +23917,8 @@ public static partial class SeqChapterTestUi
     {
         if (_floraHealActive || _banshanTestActive || _warpWaitActive || _wildExActive || _fullScriptActive
             || _dojoRunActive || _dojoHellActive || _brawlSignActive || _moneyFarmActive
-            || _junkDropActive || _openBookActive || _saveGoldActive)
+            || _junkDropActive || _openBookActive || _saveGoldActive || _coinExActive || _potReceiveActive
+            || _brownActive || _petSplitActive || _hangNavActive || _sellStoneActive)
         {
             _crystalChallengeStartError = "请先停其它脚本";
             Tip("请先停其它脚本");
@@ -22190,7 +24706,7 @@ public static partial class SeqChapterTestUi
 
     private static void TickCrystalChallenge()
     {
-        if (!_crystalChallengeActive)
+        if (!EnablePrivateCrystalChallenge || !_crystalChallengeActive)
         {
             return;
         }
@@ -22760,7 +25276,7 @@ public static partial class SeqChapterTestUi
         if (!_dojoRunActive)
         {
             return "百人道场: 未启动 目标层" + GetDojoTargetLayer()
-                   + "\n开跑先查一次血，低血先治疗再跑；切常规并开AI百人；进9201已达或超过目标则退出道场并停；战败暂停；低血退出→法兰治疗→回城点6重跑";
+                   + "\n直接打开挑战·百人；切常规并开AI百人；进9201已达或超过目标则退出道场并停；战败暂停；目标层≥31时战后低于50%退出治疗，治完再查出战宠";
         }
 
         var layerPart = _dojoRunLayer > 0 ? ("第" + _dojoRunLayer + "道场") : "层?";
@@ -22779,7 +25295,7 @@ public static partial class SeqChapterTestUi
             case DojoRunNavWarp: return "走(238,64)切图";
             case DojoRunWaitWarp: return "等切1154";
             case DojoRunNavOpen: return "走(39,31)";
-            case DojoRunTalkOpen: return "对话开面板";
+            case DojoRunTalkOpen: return "打开挑战·百人";
             case DojoRunEnter: return "点进入道场";
             case DojoRunWaitFloor: return "等进道场图";
             case DojoRunNav: return "走到(15,10)";
@@ -22887,7 +25403,8 @@ public static partial class SeqChapterTestUi
         }
 
         if (_floraHealActive || _banshanTestActive || _warpWaitActive || _wildExActive || _fullScriptActive
-            || _dojoHellActive || _brawlSignActive || _moneyFarmActive || _crystalChallengeActive || _saveGoldActive)
+            || _dojoHellActive || _brawlSignActive || _moneyFarmActive || _crystalChallengeActive || _saveGoldActive || _coinExActive
+            || _potReceiveActive || _brownActive || _petSplitActive || _hangNavActive || _sellStoneActive)
         {
             _dojoStartError = "请先停其它脚本";
             Tip(_dojoStartError);
@@ -22912,7 +25429,7 @@ public static partial class SeqChapterTestUi
         ReadDojoTargetLayerFromUi();
         SaveDojoLayerForLoginPhone(true);
         PrepareDojoRunCombat();
-        TryEnsureDojoHighestBattlePets();
+        TryEnsureDojoHighestBattlePets("百人");
         TrySendLocalAutoBattle("停止挂机");
         StopTaskNavigation(false);
         _dojoRunActive = true;
@@ -22940,8 +25457,6 @@ public static partial class SeqChapterTestUi
         int mapResId;
         TryGetCurrentMapInfo(out floor, out floorName, out mapResId);
         RefreshDojoLayerFromName(floorName);
-        string startHp;
-        var startLowHp = DojoTeamOrPetHpBelowHalf(out startHp);
         if (IsInsideDojoMap(floor, floorName))
         {
             if (_dojoRunLayer > 0 && _dojoRunLayer >= GetDojoTargetLayer())
@@ -22949,31 +25464,15 @@ public static partial class SeqChapterTestUi
                 DojoRunBeginExitThenStop(
                     "第" + _dojoRunLayer + "道场已达或超过目标" + GetDojoTargetLayer() + "，退出并停止");
             }
-            else if (startLowHp)
-            {
-                Tip("百人开跑低血，先退出治疗：" + startHp);
-                DojoRunBeginExitForHeal("开跑低血(" + startHp + ")退出道场再治疗");
-            }
             else
             {
                 _dojoRunPhase = DojoRunNav;
                 _dojoRunNote = "已在道场 " + FormatDojoLayerLabel() + "，去(15,10)";
             }
         }
-        else if (startLowHp)
-        {
-            Tip("百人开跑低血，先治疗：" + startHp);
-            DojoRunBeginFloraThenRestart("开跑低血(" + startHp + ")，先治疗再回城点6");
-        }
-        else if (floor == DojoWarpTargetFloor)
-        {
-            _dojoRunPhase = DojoRunNavOpen;
-            _dojoRunLastNavMs = 0;
-            _dojoRunNote = "已在1154，去(39,31)开面板";
-        }
         else
         {
-            DojoRunBeginReturn("不在道场，回城点6…");
+            DojoRunBeginReturn("不在道场，打开挑战·百人");
         }
 
         Tip("百人道场脚本已启动（目标第" + GetDojoTargetLayer() + "层）");
@@ -23013,16 +25512,11 @@ public static partial class SeqChapterTestUi
     }
 
     /// <summary>
-    /// 百人/噩梦开跑或每轮回城前：本机每个角色把最高级宠物设为出战。
+    /// 百人/噩梦开跑或每轮重开前：本机每个角色把最高级宠物设为出战。
     /// 当前出战宠等级已经是最高则不发包。等级相同保留现有出战宠。
     /// </summary>
-    private static void TryEnsureDojoHighestBattlePets()
+    private static void TryEnsureDojoHighestBattlePets(string tag)
     {
-        if (!_dojoAutoHighestBattlePet)
-        {
-            return;
-        }
-
         try
         {
             var petMgr = GetManagerInstance("PetManager");
@@ -23059,7 +25553,7 @@ public static partial class SeqChapterTestUi
 
             if (changed > 0)
             {
-                Tip("百人出战宠：已设置 " + changed + " 个角色");
+                Tip(tag + "：已把 " + changed + " 个角色的最高级宠物设为出战");
             }
         }
         catch (Exception ex)
@@ -23168,6 +25662,9 @@ public static partial class SeqChapterTestUi
             StartSuperAi();
         }
 
+        // AI百人不再强开自动战斗。脚本开跑时若关着就打开一次。
+        EnsureOfficialAutoBattleOn("百人脚本", "百人：已打开自动战斗");
+
         if (_tab == TabSuperAi)
         {
             try
@@ -23205,15 +25702,18 @@ public static partial class SeqChapterTestUi
     {
         _dojoRunExpectExitReenter = false;
         _dojoRunExitThenStop = false;
-        _dojoRunPhase = DojoRunReturn;
+        _dojoRunPhase = DojoRunTalkOpen;
         _dojoRunReturnTries = 0;
         _dojoRunReturnSinceMs = 0;
         _dojoRunLastNavMs = 0;
+        _dojoRunLastLookMs = 0;
         _dojoRunWarpWaitSinceMs = 0;
+        _dojoRunUiStep = 0;
+        _dojoRunUiStepMs = 0;
         _dojoRunOpenTalkPicked = false;
-        _dojoRunNote = note ?? "回城点6";
-        WriteLog("dojo-run begin-return " + _dojoRunNote);
-        TryEnsureDojoHighestBattlePets();
+        _dojoRunNote = note ?? "打开挑战·百人";
+        WriteLog("dojo-run begin-open " + _dojoRunNote);
+        TryEnsureDojoHighestBattlePets("百人");
     }
 
     private static void DojoRunBeginExitForHeal(string note)
@@ -23225,17 +25725,17 @@ public static partial class SeqChapterTestUi
         _dojoRunExitSinceMs = 0;
         _dojoRunLastNavMs = 0;
         _dojoRunOpenTalkPicked = false;
-        _dojoRunNote = note ?? "低血退出道场→治疗→回城点6";
+        _dojoRunNote = note ?? "低血退出道场→治疗→再开挑战";
         WriteLog("dojo-run begin-exit-heal " + _dojoRunNote);
     }
 
-    /// <summary>退到 1154 后：启法兰治疗，治完再从回城点6重跑。</summary>
+    /// <summary>退出道场后：启法兰治疗，治完再打开挑战·百人。</summary>
     private static void DojoRunBeginFloraThenRestart(string note)
     {
         _dojoRunExpectExitReenter = false;
         _dojoRunExitThenStop = false;
         _dojoRunPhase = DojoRunWaitFloraHeal;
-        _dojoRunNote = note ?? "法兰治疗后再从回城点6重跑";
+        _dojoRunNote = note ?? "法兰治疗后再开挑战·百人";
         WriteLog("dojo-run begin-flora-restart " + _dojoRunNote);
         if (_floraHealActive)
         {
@@ -23285,6 +25785,14 @@ public static partial class SeqChapterTestUi
         if (!TryGetCurrentMapInfo(out floor, out floorName, out mapResId) || floor != DojoBattleFloor)
         {
             return false;
+        }
+
+        int locked;
+        string matchHow;
+        if (TryGetLockedDojoLayer(out locked, out matchHow))
+        {
+            layer = locked;
+            return true;
         }
 
         if (TryParseDojoLayerFromName(floorName, out layer))
@@ -23596,8 +26104,8 @@ public static partial class SeqChapterTestUi
     }
 
     /// <summary>
-    /// 战后：先按战斗结果判定；战败→暂停；胜利→确认在 9201 再进 AfterBattle（血量在那里检）。
-    /// 返回 true 表示本 tick 已处理完（含暂停），调用方应 return。
+    /// 战后：先按战斗结果判定；战败→暂停；胜利→确认在 9201 再进 AfterBattle，等一会儿。
+    /// 目标层≥31 的看血在 AfterBattle 里做。返回 true 表示本 tick 已处理完（含暂停），调用方应 return。
     /// </summary>
     private static bool TryDojoHandleBattleEnded(int floor, string floorName, long now)
     {
@@ -23617,7 +26125,7 @@ public static partial class SeqChapterTestUi
             return true;
         }
 
-        // 2) 胜利：必须确认在 9201，再等 5 秒检血续打
+        // 2) 胜利：必须确认在 9201，再等一会儿。看血在 AfterBattle。
         if (IsInsideDojoMap(floor, floorName))
         {
             if (!_dojoRunAwaitPostBattleMap || _dojoRunPhase != DojoRunAfterBattle)
@@ -23629,7 +26137,7 @@ public static partial class SeqChapterTestUi
             _dojoRunPhase = DojoRunAfterBattle;
             _dojoRunDelayUntilMs = now + DojoAfterBattleMs;
             _dojoRunTalkPicked = false;
-            _dojoRunNote = "胜利→9201，等5秒检血（已过" + _dojoRunFloorClear + "）"
+            _dojoRunNote = "胜利→9201，等下一层（已过" + _dojoRunFloorClear + "）"
                            + FormatDojoLayerLabel();
             WriteLog("dojo-run battle win clears=" + _dojoRunFloorClear
                      + " layer=" + _dojoRunLayer + " floor=" + floor);
@@ -23662,7 +26170,7 @@ public static partial class SeqChapterTestUi
             case BrawlNavWarp: return "走(238,64)";
             case BrawlWaitWarp: return "等切1154";
             case BrawlNavStand: return "走(" + BrawlStandX + "," + BrawlStandY + ")";
-            case BrawlTalk: return "对话管理员";
+            case BrawlTalk: return "对话格雷斯";
             case BrawlSignup: return "点报名比赛";
             case BrawlConfirm: return "点确定";
             case BrawlWaitResult: return "等进33221";
@@ -23780,7 +26288,7 @@ public static partial class SeqChapterTestUi
     {
         if (_dojoRunActive || _dojoHellActive || _floraHealActive || _banshanTestActive
             || _warpWaitActive || _wildExActive || _fullScriptActive || _moneyFarmActive
-            || _crystalChallengeActive || _saveGoldActive)
+            || _crystalChallengeActive || _saveGoldActive || _coinExActive || _potReceiveActive || _brownActive || _petSplitActive || _hangNavActive || _sellStoneActive)
         {
             return FailBrawlSign("请先停其它脚本");
         }
@@ -24023,7 +26531,7 @@ public static partial class SeqChapterTestUi
 
                 if (_brawlLastLookMs == 0 || now - _brawlLastLookMs >= DojoLookRetryMs)
                 {
-                    var obj = FindNpcObjIndexByNameOrPos(BrawlNpcName, "大乱斗", BrawlNpcX, BrawlNpcY);
+                    var obj = FindNpcObjIndexByNameOrPos(BrawlNpcName, "格雷斯", BrawlNpcX, BrawlNpcY);
                     if (obj >= 0 && FullScriptSendLookNpc(obj))
                     {
                         _brawlSignNote = "已点NPC「" + BrawlNpcName + "」";
@@ -24151,7 +26659,7 @@ public static partial class SeqChapterTestUi
     {
         if (_dojoRunActive || _dojoHellActive || _floraHealActive || _banshanTestActive
             || _warpWaitActive || _wildExActive || _fullScriptActive || _brawlSignActive
-            || _crystalChallengeActive || _saveGoldActive)
+            || _crystalChallengeActive || _saveGoldActive || _coinExActive || _brownActive || _petSplitActive || _hangNavActive || _sellStoneActive)
         {
             return FailMoneyFarm("请先停其它脚本");
         }
@@ -24388,7 +26896,7 @@ public static partial class SeqChapterTestUi
             return;
         }
 
-        var err = StartSaveGold();
+        var err = StartSaveGold(false, 0);
         if (!string.IsNullOrEmpty(err))
         {
             Tip("存钱失败：" + err);
@@ -24397,8 +26905,8 @@ public static partial class SeqChapterTestUi
         RefreshScriptTabIfVisible();
     }
 
-    /// <summary>中控「存钱」。回城点3 → 银行 → 魔币页 → 逐号存身上魔币 → 再回城点3。</summary>
-    public static string TryStartSaveGoldFromControl()
+    /// <summary>中控「存钱」。回城点3 → 银行 → 魔币页 → 逐号存身上魔币。勾了队长取钱则再把银行魔币全部取出，然后回城点3。</summary>
+    public static string TryStartSaveGoldFromControl(bool captainTake)
     {
         if (_saveGoldActive)
         {
@@ -24406,7 +26914,7 @@ public static partial class SeqChapterTestUi
             return "存钱已在运行";
         }
 
-        var err = StartSaveGold();
+        var err = StartSaveGold(captainTake, 0);
         if (!string.IsNullOrEmpty(err))
         {
             SetControlResult(false, err);
@@ -24417,11 +26925,38 @@ public static partial class SeqChapterTestUi
         return "已启动";
     }
 
-    private static string StartSaveGold()
+    /// <summary>中控「分钱」。路和存钱一样。到银行后队长存 4 倍，每个队员取一份，然后回城点3。</summary>
+    public static string TryStartSplitGoldFromControl(int each)
+    {
+        if (_saveGoldActive)
+        {
+            SetControlResult(false, "分钱已在运行");
+            return "分钱已在运行";
+        }
+
+        if (each <= 0)
+        {
+            SetControlResult(false, "请填写金额");
+            return "请填写金额";
+        }
+
+        var err = StartSaveGold(false, each);
+        if (!string.IsNullOrEmpty(err))
+        {
+            SetControlResult(false, err);
+            return err;
+        }
+
+        SetControlResult(false, "进行中 分钱");
+        return "已启动";
+    }
+
+    private static string StartSaveGold(bool captainTake, long splitEach)
     {
         if (_dojoRunActive || _dojoHellActive || _floraHealActive || _banshanTestActive
             || _warpWaitActive || _wildExActive || _fullScriptActive || _brawlSignActive
-            || _crystalChallengeActive || _moneyFarmActive)
+            || _crystalChallengeActive || _moneyFarmActive || _brownActive || _petSplitActive || _hangNavActive || _sellStoneActive
+            || _coinExActive || _baptismReadyActive || _baptismNeckActive)
         {
             return "请先停其它脚本";
         }
@@ -24437,15 +26972,27 @@ public static partial class SeqChapterTestUi
         }
 
         _saveGoldActive = true;
+        _saveGoldCaptainTake = captainTake;
+        _saveGoldTook = false;
+        _saveGoldWithdrawTries = 0;
         _saveGoldUids = null;
         _saveGoldUidIndex = 0;
         _saveGoldDepositTries = 0;
         _saveGoldGoldBefore = 0;
         _saveGoldSavedCount = 0;
+        _saveGoldSplitEach = splitEach;
         _saveGoldDelayUntilMs = 0;
         SaveGoldEnter(SaveGoldPhaseReturn, "回城点3");
-        Tip("存钱：回城点3（242,100）");
-        WriteLog("save-gold start record=" + SaveGoldRecordIndex);
+        if (splitEach > 0)
+        {
+            Tip("分钱：每人 " + splitEach + "，队长存 " + (splitEach * 4));
+            WriteLog("split-gold start each=" + splitEach);
+        }
+        else
+        {
+            Tip(captainTake ? "存钱：回城点3（242,100），存完队长取钱" : "存钱：回城点3（242,100）");
+            WriteLog("save-gold start record=" + SaveGoldRecordIndex);
+        }
         RefreshScriptTabIfVisible();
         RefreshScriptRunStatus();
         return null;
@@ -24458,8 +27005,10 @@ public static partial class SeqChapterTestUi
             return;
         }
 
+        var split = _saveGoldSplitEach > 0;
         _saveGoldActive = false;
         _saveGoldPhase = 0;
+        _saveGoldSplitEach = 0;
         _saveGoldNote = reason ?? "";
         try
         {
@@ -24471,10 +27020,12 @@ public static partial class SeqChapterTestUi
         }
 
         var note = reason ?? "";
-        var ok = success || note.IndexOf("已存完并回城", StringComparison.Ordinal) >= 0;
-        SetControlResult(ok, "存钱 " + note);
-        Tip((ok ? "存钱成功：" : "存钱失败：") + note);
-        WriteLog("save-gold stop ok=" + ok + " " + note);
+        var title = split ? "分钱" : "存钱";
+        var ok = success || note.IndexOf("已存完并回城", StringComparison.Ordinal) >= 0
+            || note.IndexOf("已分完并回城", StringComparison.Ordinal) >= 0;
+        SetControlResult(ok, title + " " + note);
+        Tip((ok ? title + "成功：" : title + "失败：") + note);
+        WriteLog((split ? "split-gold" : "save-gold") + " stop ok=" + ok + " " + note);
         RefreshScriptTabIfVisible();
         RefreshScriptRunStatus();
     }
@@ -24703,6 +27254,21 @@ public static partial class SeqChapterTestUi
                     return;
                 }
 
+                if (_saveGoldSplitEach > 0)
+                {
+                    _saveGoldUids = SaveGoldCollectMembers();
+                    _saveGoldUidIndex = 0;
+                    _saveGoldSavedCount = 0;
+                    if (_saveGoldUids.Count == 0)
+                    {
+                        StopSaveGold("没有队员", false);
+                        return;
+                    }
+
+                    SaveGoldEnter(SaveGoldPhaseSplitDeposit, "队长存 " + (_saveGoldSplitEach * 4));
+                    break;
+                }
+
                 _saveGoldUids = CollectTeamOrMultiUids();
                 _saveGoldUidIndex = 0;
                 _saveGoldSavedCount = 0;
@@ -24723,6 +27289,30 @@ public static partial class SeqChapterTestUi
                 SaveGoldPollDeposit(now);
                 break;
 
+            case SaveGoldPhaseWithdraw:
+                SaveGoldWithdrawOnce();
+                break;
+
+            case SaveGoldPhaseWaitWithdraw:
+                SaveGoldPollWithdraw(now);
+                break;
+
+            case SaveGoldPhaseSplitDeposit:
+                SaveGoldSplitDeposit();
+                break;
+
+            case SaveGoldPhaseSplitWaitDeposit:
+                SaveGoldSplitPollDeposit(now);
+                break;
+
+            case SaveGoldPhaseSplitWithdraw:
+                SaveGoldSplitWithdraw();
+                break;
+
+            case SaveGoldPhaseSplitWaitWithdraw:
+                SaveGoldSplitPollWithdraw(now);
+                break;
+
             case SaveGoldPhaseLeave:
                 SaveGoldCloseBank();
                 if (!SaveGoldSendReturn())
@@ -24737,7 +27327,16 @@ public static partial class SeqChapterTestUi
             case SaveGoldPhaseWaitLeave:
                 if (floor == SaveGoldTownFloor && SaveGoldNear(x, y, SaveGoldReturnX, SaveGoldReturnY))
                 {
-                    StopSaveGold("已存完并回城 存了" + _saveGoldSavedCount + "个号", true);
+                    if (_saveGoldSplitEach > 0)
+                    {
+                        StopSaveGold(
+                            "已分完并回城 队长存" + (_saveGoldSplitEach * 4) + " 队员取了" + _saveGoldSavedCount + "人",
+                            true);
+                        return;
+                    }
+
+                    var took = _saveGoldTook ? "，队长已取钱" : "";
+                    StopSaveGold("已存完并回城 存了" + _saveGoldSavedCount + "个号" + took, true);
                     return;
                 }
 
@@ -24916,11 +27515,235 @@ public static partial class SeqChapterTestUi
         return _saveGoldActive;
     }
 
+    private static List<string> SaveGoldCollectMembers()
+    {
+        var list = new List<string>();
+        var all = CollectTeamOrMultiUids();
+        var captain = GetCaptainUid() ?? "";
+        if (all == null)
+        {
+            return list;
+        }
+
+        for (var i = 0; i < all.Count && list.Count < 4; i++)
+        {
+            var uid = all[i];
+            if (string.IsNullOrEmpty(uid) || string.Equals(uid, captain, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var player = GetPlayer(uid);
+            var job = Convert.ToString(GetMember(player, "JobName") ?? "") ?? "";
+            if (job.IndexOf("佣兵", StringComparison.Ordinal) >= 0)
+            {
+                continue;
+            }
+
+            list.Add(uid);
+        }
+
+        return list;
+    }
+
+    private static void SaveGoldSwitchUid(object bank, string uid)
+    {
+        if (bank == null || string.IsNullOrEmpty(uid))
+        {
+            return;
+        }
+
+        try
+        {
+            bank.GetType().GetMethod(
+                "OnChangeUid",
+                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
+                null,
+                new[] { typeof(string) },
+                null)?.Invoke(bank, new object[] { uid });
+        }
+        catch (Exception ex)
+        {
+            WriteLog("split-gold OnChangeUid EX " + RootMessage(ex));
+        }
+    }
+
+    private static void SaveGoldSplitDeposit()
+    {
+        var bank = FindOpenBankPanel();
+        if (bank == null)
+        {
+            StopSaveGold("存钱时银行关了", false);
+            return;
+        }
+
+        var uid = GetCaptainUid();
+        if (string.IsNullOrEmpty(uid))
+        {
+            StopSaveGold("没有队长", false);
+            return;
+        }
+
+        var need = _saveGoldSplitEach * 4;
+        var gold = GetPlayerUnbindGold(uid);
+        if (gold < need)
+        {
+            StopSaveGold("队长魔币不足 现有" + gold + " 需要" + need, false);
+            return;
+        }
+
+        SaveGoldSwitchUid(bank, uid);
+        if (!SaveGoldSendCoin(bank, uid, "存魔币", need))
+        {
+            StopSaveGold("存魔币发包失败", false);
+            return;
+        }
+
+        _saveGoldGoldBefore = gold;
+        _saveGoldPhase = SaveGoldPhaseSplitWaitDeposit;
+        _saveGoldSinceMs = NowMs();
+        _saveGoldNote = "队长存入 " + need;
+        WriteLog("split-gold deposit " + need);
+    }
+
+    private static void SaveGoldSplitPollDeposit(long now)
+    {
+        var uid = GetCaptainUid();
+        var gold = string.IsNullOrEmpty(uid) ? _saveGoldGoldBefore : GetPlayerUnbindGold(uid);
+        var need = _saveGoldSplitEach * 4;
+        if (gold <= _saveGoldGoldBefore - need)
+        {
+            _saveGoldUidIndex = 0;
+            _saveGoldDepositTries = 0;
+            SaveGoldEnter(SaveGoldPhaseSplitWithdraw, "等银行刷新");
+            _saveGoldDelayUntilMs = now + 1000;
+            WriteLog("split-gold deposited, wait bank");
+            return;
+        }
+
+        if (now - _saveGoldSinceMs < SaveGoldDepositWaitMs)
+        {
+            return;
+        }
+
+        _saveGoldDepositTries++;
+        if (_saveGoldDepositTries >= 2)
+        {
+            StopSaveGold("队长魔币没存进去 仍有" + gold, false);
+            return;
+        }
+
+        _saveGoldPhase = SaveGoldPhaseSplitDeposit;
+        _saveGoldNote = "重试队长存钱";
+    }
+
+    private static void SaveGoldSplitWithdraw()
+    {
+        if (_saveGoldUids == null || _saveGoldUidIndex >= _saveGoldUids.Count)
+        {
+            SaveGoldEnter(SaveGoldPhaseLeave, "分完，准备回城");
+            return;
+        }
+
+        var bank = FindOpenBankPanel();
+        if (bank == null)
+        {
+            StopSaveGold("取钱时银行关了", false);
+            return;
+        }
+
+        var uid = _saveGoldUids[_saveGoldUidIndex];
+        long bankGold;
+        if (!SaveGoldTryReadBankCoins(out bankGold))
+        {
+            if (NowMs() - _saveGoldSinceMs >= 8000)
+            {
+                StopSaveGold("读不到银行魔币", false);
+                return;
+            }
+
+            _saveGoldNote = "等银行魔币数据";
+            _saveGoldDelayUntilMs = NowMs() + 800;
+            return;
+        }
+
+        if (bankGold < _saveGoldSplitEach)
+        {
+            if (NowMs() - _saveGoldSinceMs < 5000)
+            {
+                _saveGoldNote = "等银行刷新 现有" + bankGold;
+                _saveGoldDelayUntilMs = NowMs() + 1000;
+                WriteLog("split-gold bank short " + bankGold + " need " + _saveGoldSplitEach);
+                return;
+            }
+
+            StopSaveGold("银行魔币不够 现有" + bankGold, false);
+            return;
+        }
+
+        SaveGoldSwitchUid(bank, uid);
+        if (!SaveGoldSendCoin(bank, uid, "取魔币", _saveGoldSplitEach))
+        {
+            StopSaveGold("取魔币发包失败", false);
+            return;
+        }
+
+        _saveGoldGoldBefore = GetPlayerUnbindGold(uid);
+        _saveGoldPhase = SaveGoldPhaseSplitWaitWithdraw;
+        _saveGoldSinceMs = NowMs();
+        _saveGoldNote = "队员取出 " + _saveGoldSplitEach + " " + (_saveGoldUidIndex + 1) + "/" + _saveGoldUids.Count;
+        WriteLog("split-gold withdraw " + _saveGoldSplitEach + " index=" + _saveGoldUidIndex);
+    }
+
+    private static void SaveGoldSplitPollWithdraw(long now)
+    {
+        if (_saveGoldUids == null || _saveGoldUidIndex >= _saveGoldUids.Count)
+        {
+            SaveGoldEnter(SaveGoldPhaseLeave, "分完，准备回城");
+            return;
+        }
+
+        var uid = _saveGoldUids[_saveGoldUidIndex];
+        var body = GetPlayerUnbindGold(uid);
+        if (body >= _saveGoldGoldBefore + _saveGoldSplitEach)
+        {
+            _saveGoldSavedCount++;
+            _saveGoldUidIndex++;
+            _saveGoldWithdrawTries = 0;
+            if (_saveGoldUidIndex >= _saveGoldUids.Count)
+            {
+                SaveGoldEnter(SaveGoldPhaseLeave, "分完，准备回城");
+                return;
+            }
+
+            _saveGoldPhase = SaveGoldPhaseSplitWithdraw;
+            _saveGoldSinceMs = now;
+            _saveGoldNote = "已取 " + _saveGoldUidIndex + "/" + _saveGoldUids.Count;
+            _saveGoldDelayUntilMs = now + 1000;
+            return;
+        }
+
+        if (now - _saveGoldSinceMs < SaveGoldDepositWaitMs)
+        {
+            return;
+        }
+
+        _saveGoldWithdrawTries++;
+        if (_saveGoldWithdrawTries >= 2)
+        {
+            StopSaveGold("队员魔币没取出来", false);
+            return;
+        }
+
+        _saveGoldPhase = SaveGoldPhaseSplitWithdraw;
+        _saveGoldNote = "重试取魔币";
+    }
+
     private static void SaveGoldDepositCurrent()
     {
         if (_saveGoldUids == null || _saveGoldUidIndex >= _saveGoldUids.Count)
         {
-            SaveGoldEnter(SaveGoldPhaseLeave, "存完，准备回城");
+            SaveGoldAfterDeposits();
             return;
         }
 
@@ -24957,7 +27780,7 @@ public static partial class SeqChapterTestUi
             return;
         }
 
-        if (!SaveGoldSendDeposit(bank, uid, gold))
+        if (!SaveGoldSendCoin(bank, uid, "存魔币", gold))
         {
             StopSaveGold("存魔币发包失败", false);
             return;
@@ -24974,7 +27797,7 @@ public static partial class SeqChapterTestUi
     {
         if (_saveGoldUids == null || _saveGoldUidIndex >= _saveGoldUids.Count)
         {
-            SaveGoldEnter(SaveGoldPhaseLeave, "存完，准备回城");
+            SaveGoldAfterDeposits();
             return;
         }
 
@@ -25007,11 +27830,178 @@ public static partial class SeqChapterTestUi
         _saveGoldNote = "重试存魔币";
     }
 
-    private static bool SaveGoldSendDeposit(object bank, string uid, long gold)
+    private static void SaveGoldAfterDeposits()
+    {
+        if (_saveGoldCaptainTake)
+        {
+            _saveGoldWithdrawTries = 0;
+            _saveGoldGoldBefore = 0;
+            SaveGoldEnter(SaveGoldPhaseWithdraw, "存完，队长取银行魔币");
+            return;
+        }
+
+        SaveGoldEnter(SaveGoldPhaseLeave, "存完，准备回城");
+    }
+
+    /// <summary>账号银行魔币余额。RoleManager.accountBankData["更新魔币"].PickTotalNum，没有再读面板数字。</summary>
+    private static bool SaveGoldTryReadBankCoins(out long coins)
+    {
+        coins = 0;
+        try
+        {
+            var role = GetManagerInstance("RoleManager");
+            var data = role == null ? null : GetMember(role, "accountBankData") as IDictionary;
+            if (data != null && data.Contains("更新魔币"))
+            {
+                var info = data["更新魔币"];
+                var n = GetMember(info, "PickTotalNum");
+                if (n != null)
+                {
+                    coins = Convert.ToInt64(n);
+                    return true;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            WriteLog("save-gold read bank EX " + RootMessage(ex));
+        }
+
+        try
+        {
+            var bank = FindOpenBankPanel();
+            var money = bank == null ? null : GetMember(bank, "m_UITxt_BankTotalNum");
+            var txt = money == null ? null : GetMember(money, "m_Txt_Money");
+            var text = Convert.ToString(GetProp(txt, "text") ?? "") ?? "";
+            text = text.Replace(",", "").Trim();
+            long n;
+            if (long.TryParse(text, out n))
+            {
+                coins = n;
+                return true;
+            }
+        }
+        catch (Exception ex)
+        {
+            WriteLog("save-gold read bank ui EX " + RootMessage(ex));
+        }
+
+        return false;
+    }
+
+    private static void SaveGoldWithdrawOnce()
+    {
+        var bank = FindOpenBankPanel();
+        if (bank == null)
+        {
+            StopSaveGold("取钱时银行关了", false);
+            return;
+        }
+
+        var uid = GetCaptainUid();
+        if (string.IsNullOrEmpty(uid))
+        {
+            StopSaveGold("没有队长", false);
+            return;
+        }
+
+        try
+        {
+            bank.GetType().GetMethod(
+                "OnChangeUid",
+                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
+                null,
+                new[] { typeof(string) },
+                null)?.Invoke(bank, new object[] { uid });
+        }
+        catch (Exception ex)
+        {
+            WriteLog("save-gold withdraw OnChangeUid EX " + RootMessage(ex));
+        }
+
+        long bankGold;
+        if (!SaveGoldTryReadBankCoins(out bankGold))
+        {
+            if (NowMs() - _saveGoldSinceMs >= 8000)
+            {
+                StopSaveGold("读不到银行魔币", false);
+                return;
+            }
+
+            _saveGoldNote = "等银行魔币数据";
+            _saveGoldDelayUntilMs = NowMs() + 800;
+            return;
+        }
+
+        if (bankGold <= 0)
+        {
+            SaveGoldEnter(SaveGoldPhaseLeave, "银行没有魔币，准备回城");
+            return;
+        }
+
+        if (!SaveGoldSendCoin(bank, uid, "取魔币", bankGold))
+        {
+            StopSaveGold("取魔币发包失败", false);
+            return;
+        }
+
+        _saveGoldGoldBefore = GetPlayerUnbindGold(uid);
+        _saveGoldPhase = SaveGoldPhaseWaitWithdraw;
+        _saveGoldSinceMs = NowMs();
+        _saveGoldNote = "队长取出 " + bankGold;
+        WriteLog("save-gold withdraw gold=" + bankGold);
+    }
+
+    private static void SaveGoldPollWithdraw(long now)
+    {
+        var uid = GetCaptainUid();
+        long bankGold;
+        var known = SaveGoldTryReadBankCoins(out bankGold);
+        var body = string.IsNullOrEmpty(uid) ? 0 : GetPlayerUnbindGold(uid);
+        if (known && bankGold <= 0)
+        {
+            _saveGoldTook = true;
+            SaveGoldEnter(SaveGoldPhaseLeave, "队长已取出，准备回城");
+            return;
+        }
+
+        if (body > _saveGoldGoldBefore)
+        {
+            if (known && bankGold > 0)
+            {
+                _saveGoldWithdrawTries = 0;
+                _saveGoldPhase = SaveGoldPhaseWithdraw;
+                _saveGoldNote = "银行还剩 " + bankGold + "，继续取";
+                _saveGoldDelayUntilMs = now + 600;
+                return;
+            }
+
+            _saveGoldTook = true;
+            SaveGoldEnter(SaveGoldPhaseLeave, "队长已取出，准备回城");
+            return;
+        }
+
+        if (now - _saveGoldSinceMs < SaveGoldDepositWaitMs)
+        {
+            return;
+        }
+
+        _saveGoldWithdrawTries++;
+        if (_saveGoldWithdrawTries >= 2)
+        {
+            StopSaveGold("魔币没取出来 银行仍有" + (known ? bankGold.ToString() : "?"), false);
+            return;
+        }
+
+        _saveGoldPhase = SaveGoldPhaseWithdraw;
+        _saveGoldNote = "重试取魔币";
+    }
+
+    private static bool SaveGoldSendCoin(object bank, string uid, string type, long gold)
     {
         var role = GetManagerInstance("RoleManager");
         var bankType = bank == null ? null : GetMember(bank, "bankType");
-        if (role == null || bankType == null || gold <= 0)
+        if (role == null || bankType == null || gold <= 0 || string.IsNullOrEmpty(type))
         {
             return false;
         }
@@ -25040,7 +28030,7 @@ public static partial class SeqChapterTestUi
 
         try
         {
-            sendBank.Invoke(role, new object[] { bankType, uid, "存魔币", 0, amount, null });
+            sendBank.Invoke(role, new object[] { bankType, uid, type, 0, amount, null });
             return true;
         }
         catch (Exception ex)
@@ -25176,8 +28166,9 @@ public static partial class SeqChapterTestUi
 
         if (_dojoRunActive || _dojoHellActive || _floraHealActive || _banshanTestActive
             || _warpWaitActive || _wildExActive || _fullScriptActive || _brawlSignActive
-            || _crystalChallengeActive || _moneyFarmActive || _saveGoldActive
-            || _junkDropActive || _openBookActive || _enchantStoneActive)
+            || _crystalChallengeActive || _moneyFarmActive || _saveGoldActive || _coinExActive
+            || _junkDropActive || _openBookActive || _enchantStoneActive
+            || _gem6Active || _petPipeActive || _itemDistActive)
         {
             return "请先停其它脚本";
         }
@@ -25309,6 +28300,14 @@ public static partial class SeqChapterTestUi
         _enchantStoneStopOnFail = false;
         RefreshScriptTabIfVisible();
         RefreshScriptRunStatus();
+    }
+
+    private static void TickPotReceive()
+    {
+        if (!_potReceiveActive)
+        {
+            return;
+        }
     }
 
     private static void TickEnchantStoneSort()
@@ -25809,6 +28808,1985 @@ public static partial class SeqChapterTestUi
         return string.IsNullOrEmpty(_enchantStoneKeyword) ? EnchantStoneKeyword : _enchantStoneKeyword;
     }
 
+    // ----- 6级宝石传递：仅中控。开完全队随机宝石袋6级后，还不错的宝石一格一格经超银给队长 -----
+
+    /// <summary>中控「6级宝石传递」。没有游戏内按钮。</summary>
+    public static string TryStartGem6TransferFromControl()
+    {
+        if (!EnablePrivateGem6Transfer)
+        {
+            SetControlResult(false, "6级宝石传递未开放");
+            return "6级宝石传递未开放";
+        }
+
+        if (_gem6Active)
+        {
+            SetControlResult(false, Gem6Title + "已在运行");
+            return Gem6Title + "已在运行";
+        }
+
+        return TryStartGemTransfer("随机宝石袋6级", "还不错的", "6级宝石传递");
+    }
+
+    /// <summary>中控「7级宝石传递」。没有游戏内按钮。优良的对应 6 级的还不错的。</summary>
+    public static string TryStartGem7TransferFromControl()
+    {
+        if (!EnablePrivateGem7Transfer)
+        {
+            SetControlResult(false, "7级宝石传递未开放");
+            return "7级宝石传递未开放";
+        }
+
+        return TryStartGemTransfer("随机宝石袋7级", "优良的", "7级宝石传递");
+    }
+
+    private static string TryStartGemTransfer(string bagKeyword, string gemKeyword, string title)
+    {
+        if (_gem6Active)
+        {
+            SetControlResult(false, Gem6Title + "已在运行");
+            return Gem6Title + "已在运行";
+        }
+
+        Gem6BagKeyword = bagKeyword ?? "";
+        Gem6GemKeyword = gemKeyword ?? "";
+        Gem6Title = title ?? "";
+        var err = StartGem6Transfer();
+        if (!string.IsNullOrEmpty(err))
+        {
+            SetControlResult(false, err);
+            return err;
+        }
+
+        SetControlResult(false, "进行中 " + Gem6Title);
+        return "已启动";
+    }
+
+    private static string StartGem6Transfer()
+    {
+        if (_dojoRunActive || _dojoHellActive || _floraHealActive || _banshanTestActive
+            || _warpWaitActive || _wildExActive || _fullScriptActive || _brawlSignActive
+            || _crystalChallengeActive || _moneyFarmActive || _saveGoldActive || _coinExActive
+            || _junkDropActive || _openBookActive || _enchantStoneActive || _gem6Active
+            || _itemDistActive)
+        {
+            return "请先停其它脚本";
+        }
+
+        if (!IsLocalCaptain())
+        {
+            return "请在队长客户端运行";
+        }
+
+        if (IsInBattleNow())
+        {
+            return "战斗中不能" + Gem6Title;
+        }
+
+        if (GetEncounterStatus() != 0)
+        {
+            return "遇敌中不能" + Gem6Title;
+        }
+
+        var cap = GetCaptainUid();
+        if (string.IsNullOrEmpty(cap))
+        {
+            return "无队长";
+        }
+
+        StopTaskNavigation(false);
+        _gem6Active = true;
+        _gem6Phase = Gem6PhaseOpen;
+        _gem6SinceMs = NowMs();
+        _gem6Note = "开" + Gem6BagKeyword;
+        _gem6WorkUid = "";
+        _gem6ListIndex = -1;
+        _gem6BagIndex = -1;
+        _gem6PileBefore = 0;
+        _gem6ItemId = 0;
+        _gem6OpenTries = 0;
+        _gem6StoreTries = 0;
+        _gem6TakeTries = 0;
+        _gem6Opened = 0;
+        _gem6Moved = 0;
+        _gem6BankIndex = -1;
+        _gem6ExpectPile = 0;
+        _gem6SortResume = 0;
+        _gem6DidSort = false;
+        _gem6ConfirmClicked = false;
+        _gem6AppraiseFails = 0;
+        _gem6AppraiseIndex = -1;
+        _gem6AppraiseWaiting = false;
+        _gem6AppraiseUseUnbind = false;
+        _gem6AppraiseSettleUntil = 0;
+        _gem6AppraisePayPicked = false;
+        _gem6AppraiseDialogLogged = null;
+        _gem6AppraiseConfirmHoldUntil = 0;
+        ClearAccountBankItemCache();
+        Tip(Gem6Title + "开始");
+        WriteLog("gem6 start " + Gem6Title + " bag=" + Gem6BagKeyword + " gem=" + Gem6GemKeyword);
+        RefreshScriptTabIfVisible();
+        RefreshScriptRunStatus();
+        return null;
+    }
+
+    private static void StopGem6Transfer(string reason, bool success)
+    {
+        if (!_gem6Active && _gem6Phase == 0)
+        {
+            return;
+        }
+
+        var cap = GetCaptainUid();
+        if (!string.IsNullOrEmpty(cap))
+        {
+            try
+            {
+                TryDismissItemBankAfterStore(cap);
+            }
+            catch
+            {
+                // ignore
+            }
+        }
+
+        var opened = _gem6Opened;
+        var moved = _gem6Moved;
+        _gem6Active = false;
+        _gem6Phase = 0;
+        _gem6Note = reason ?? "";
+        _gem6WorkUid = "";
+        _gem6ListIndex = -1;
+        _gem6BagIndex = -1;
+        _gem6BankIndex = -1;
+        _gem6ExpectPile = 0;
+
+        var n = 0;
+        try
+        {
+            if (!string.IsNullOrEmpty(cap))
+            {
+                n = CountGem6Gems(cap);
+            }
+        }
+        catch
+        {
+            n = 0;
+        }
+
+        var note = (reason ?? "")
+                   + " 开袋" + opened
+                   + " 传递" + moved
+                   + " 队长" + Gem6GemKeyword + "×" + n;
+        SetControlResult(success, Gem6Title + " " + note);
+        Tip((success ? Gem6Title + "完成：" : Gem6Title + "停止：") + note);
+        WriteLog("gem6 stop ok=" + success + " " + note);
+        RefreshScriptTabIfVisible();
+        RefreshScriptRunStatus();
+    }
+
+    private static void TickGem6Transfer()
+    {
+        if (!EnablePrivateGem6Transfer || !_gem6Active)
+        {
+            return;
+        }
+
+        try
+        {
+            var now = NowMs();
+            if (IsInBattleNow())
+            {
+                StopGem6Transfer("战斗中", false);
+                return;
+            }
+
+            if (GetEncounterStatus() != 0)
+            {
+                StopGem6Transfer("遇敌中", false);
+                return;
+            }
+
+            var cap = GetCaptainUid();
+            if (string.IsNullOrEmpty(cap))
+            {
+                StopGem6Transfer("无队长", false);
+                return;
+            }
+
+            switch (_gem6Phase)
+            {
+                case Gem6PhaseOpen:
+                    TickGem6Open(now);
+                    break;
+                case Gem6PhaseOpenWait:
+                    TickGem6OpenWait(now);
+                    break;
+                case Gem6PhaseBankOpen:
+                    TickGem6BankOpen(cap, now);
+                    break;
+                case Gem6PhaseBankWait:
+                    TickGem6BankWait(cap, now);
+                    break;
+                case Gem6PhaseWork:
+                    TickGem6Work(cap, now);
+                    break;
+                case Gem6PhaseWaitStore:
+                    TickGem6WaitStore(cap, now);
+                    break;
+                case Gem6PhaseWaitTake:
+                    TickGem6WaitTake(cap, now);
+                    break;
+                case Gem6PhaseSort:
+                    TickGem6Sort(cap, now);
+                    break;
+                case Gem6PhaseAppraise:
+                    TickGem6Appraise(now);
+                    break;
+                default:
+                    StopGem6Transfer("未知阶段", false);
+                    break;
+            }
+        }
+        catch (Exception ex)
+        {
+            WriteLog("TickGem6Transfer EX " + RootMessage(ex));
+            StopGem6Transfer("异常: " + RootMessage(ex), false);
+        }
+    }
+
+    private static void TickGem6Open(long now)
+    {
+        string uid;
+        int listIndex;
+        int pile;
+        int itemId;
+        if (!TryFindGem6Bag(out uid, out listIndex, out pile, out itemId))
+        {
+            _gem6Phase = Gem6PhaseBankOpen;
+            _gem6SinceMs = now;
+            _gem6Note = "开袋完成 " + _gem6Opened + "，开超银";
+            RefreshScriptRunStatus();
+            return;
+        }
+
+        Gem6BeginUse(uid, listIndex, pile, itemId, 1);
+    }
+
+    private static void Gem6BeginUse(string uid, int listIndex, int pile, int itemId, int tryNo)
+    {
+        if (tryNo < 1)
+        {
+            tryNo = 1;
+        }
+
+        var sent = Gem6TryUseSlot(uid, listIndex);
+        _gem6ConfirmClicked = false;
+        _gem6WorkUid = uid ?? "";
+        _gem6ListIndex = listIndex;
+        _gem6PileBefore = pile;
+        _gem6ItemId = itemId;
+        _gem6OpenTries = tryNo;
+        _gem6Phase = Gem6PhaseOpenWait;
+        _gem6SinceMs = sent ? NowMs() : NowMs() - Gem6OpenWaitMs;
+        _gem6Note = (sent ? "打开" + Gem6BagKeyword : "打开发包失败")
+                    + " 第" + tryNo + "/" + Gem6MaxFails + "次"
+                    + " 已开" + _gem6Opened;
+        WriteLog("gem6 use uid尾" + TailUid(uid) + " idx=" + listIndex
+                 + " pile=" + pile + " id=" + itemId
+                 + " try=" + tryNo + " sent=" + sent);
+        RefreshScriptRunStatus();
+    }
+
+    private static void TickGem6OpenWait(long now)
+    {
+        if (Gem6SlotConsumed(_gem6WorkUid, _gem6ListIndex, _gem6ItemId, _gem6PileBefore))
+        {
+            _gem6Opened++;
+            _gem6OpenTries = 0;
+            _gem6AppraiseFails = 0;
+            _gem6AppraiseIndex = -1;
+            _gem6AppraiseWaiting = false;
+            _gem6AppraiseUseUnbind = false;
+            _gem6AppraiseSettleUntil = now + 1000;
+            _gem6Phase = Gem6PhaseAppraise;
+            _gem6SinceMs = now;
+            _gem6Note = "已开" + _gem6Opened + "，鉴定" + Gem6GemKeyword;
+            RefreshScriptRunStatus();
+            return;
+        }
+
+        if (!_gem6ConfirmClicked && TryConfirmGem6Open())
+        {
+            _gem6ConfirmClicked = true;
+            _gem6SinceMs = now;
+            _gem6Note = "已点确定，等开袋 第" + _gem6OpenTries + "/" + Gem6MaxFails + "次";
+            WriteLog("gem6 confirm uid尾" + TailUid(_gem6WorkUid) + " idx=" + _gem6ListIndex);
+            RefreshScriptRunStatus();
+            return;
+        }
+
+        if (now - _gem6SinceMs < Gem6OpenWaitMs)
+        {
+            return;
+        }
+
+        if (!_gem6ConfirmClicked && Gem6ConfirmDialogOpen())
+        {
+            if (now - _gem6SinceMs < 8000)
+            {
+                _gem6Note = "等点确定 " + ((now - _gem6SinceMs) / 1000) + "s";
+                RefreshScriptRunStatus();
+                return;
+            }
+        }
+
+        if (_gem6OpenTries >= Gem6MaxFails)
+        {
+            StopGem6Transfer("打开道具失败超过" + Gem6MaxFails + "次", false);
+            return;
+        }
+
+        Gem6BeginUse(
+            _gem6WorkUid, _gem6ListIndex, _gem6PileBefore, _gem6ItemId, _gem6OpenTries + 1);
+    }
+
+    private static void TickGem6BankOpen(string cap, long now)
+    {
+        ClearAccountBankItemCache();
+        TryOpenRemoteAccountItemBank(cap);
+        _gem6Phase = Gem6PhaseBankWait;
+        _gem6SinceMs = now;
+        _gem6Note = "等超银回包";
+        RefreshScriptRunStatus();
+    }
+
+    private static void TickGem6BankWait(string cap, long now)
+    {
+        IList update;
+        if (TryGetAccountBankUpdateItems(out update))
+        {
+            if (!AccountBankHasEmptySlot(update))
+            {
+                int drainIdx;
+                int drainPile;
+                if (!TryFindAccountBankGem6(update, out drainIdx, out drainPile))
+                {
+                    StopGem6Transfer("超银没有空位", false);
+                    return;
+                }
+
+                if (!Gem6ReadyToTake(cap, Gem6PhaseWork, now))
+                {
+                    return;
+                }
+
+                Gem6SendTake(cap, drainIdx, drainPile, 1);
+                return;
+            }
+
+            _gem6Phase = Gem6PhaseWork;
+            _gem6SinceMs = now;
+            _gem6Note = "传递" + Gem6GemKeyword + "宝石";
+            RefreshScriptRunStatus();
+            return;
+        }
+
+        if (now - _gem6SinceMs > Gem6BankWaitMs)
+        {
+            StopGem6Transfer("超银回包超时", false);
+            return;
+        }
+
+        if ((now - _gem6SinceMs) >= 1500
+            && ((now - _gem6SinceMs) / 1500) != ((now - _gem6SinceMs - 50) / 1500))
+        {
+            TryOpenRemoteAccountItemBank(cap);
+        }
+
+        _gem6Note = "等超银回包 " + ((now - _gem6SinceMs) / 1000) + "s";
+        RefreshScriptRunStatus();
+    }
+
+    private static void TickGem6Work(string cap, long now)
+    {
+        IList update;
+        if (!TryGetAccountBankUpdateItems(out update))
+        {
+            ClearAccountBankItemCache();
+            TryOpenRemoteAccountItemBank(cap);
+            _gem6Phase = Gem6PhaseBankWait;
+            _gem6SinceMs = now;
+            _gem6Note = "超银缓存失效，重开";
+            RefreshScriptRunStatus();
+            return;
+        }
+
+        string memberUid;
+        int bagIndex;
+        if (!TryFindGem6MemberGem(cap, out memberUid, out bagIndex))
+        {
+            int drainIdx;
+            int drainPile;
+            if (TryFindAccountBankGem6(update, out drainIdx, out drainPile))
+            {
+                if (!Gem6ReadyToTake(cap, Gem6PhaseWork, now))
+                {
+                    return;
+                }
+
+                Gem6SendTake(cap, drainIdx, drainPile, 1);
+                return;
+            }
+
+            StopGem6Transfer("传递完成", true);
+            return;
+        }
+
+        if (!AccountBankHasEmptySlot(update))
+        {
+            int fullIdx;
+            int fullPile;
+            if (!TryFindAccountBankGem6(update, out fullIdx, out fullPile))
+            {
+                StopGem6Transfer("超银满且无" + Gem6GemKeyword + "可取", false);
+                return;
+            }
+
+            if (!Gem6ReadyToTake(cap, Gem6PhaseWork, now))
+            {
+                return;
+            }
+
+            Gem6SendTake(cap, fullIdx, fullPile, 1);
+            return;
+        }
+
+        Gem6SendStore(memberUid, bagIndex, 1);
+    }
+
+    private static void Gem6SendStore(string uid, int bagIndex, int tryNo)
+    {
+        if (tryNo < 1)
+        {
+            tryNo = 1;
+        }
+
+        TryOpenRemoteAccountItemBank(uid);
+        var sent = TrySendAccountBankPutItems(uid, new List<int> { bagIndex });
+        _gem6WorkUid = uid ?? "";
+        _gem6BagIndex = bagIndex;
+        _gem6StoreTries = tryNo;
+        _gem6Phase = Gem6PhaseWaitStore;
+        _gem6SinceMs = sent ? NowMs() : NowMs() - Gem6StepWaitMs;
+        _gem6Note = (sent ? "存超银" : "存入发包失败")
+                    + " 格" + bagIndex
+                    + " 第" + tryNo + "/" + Gem6MaxFails + "次";
+        WriteLog("gem6 store uid尾" + TailUid(uid) + " idx=" + bagIndex
+                 + " try=" + tryNo + " sent=" + sent);
+        RefreshScriptRunStatus();
+    }
+
+    private static void Gem6SendTake(string cap, int bankIndex, int pile, int tryNo)
+    {
+        if (pile < 1)
+        {
+            pile = 1;
+        }
+
+        if (tryNo < 1)
+        {
+            tryNo = 1;
+        }
+
+        TryOpenRemoteAccountItemBank(cap);
+        var sent = TrySendAccountBankTakeNum(cap, bankIndex, pile);
+        _gem6BankIndex = bankIndex;
+        _gem6ExpectPile = pile;
+        _gem6TakeTries = tryNo;
+        _gem6Phase = Gem6PhaseWaitTake;
+        _gem6SinceMs = sent ? NowMs() : NowMs() - Gem6StepWaitMs;
+        _gem6Note = (sent ? "队长取" : "取出发包失败")
+                    + " 仓格" + bankIndex + "×" + pile
+                    + " 第" + tryNo + "/" + Gem6MaxFails + "次";
+        WriteLog("gem6 take idx=" + bankIndex + " pile=" + pile
+                 + " try=" + tryNo + " sent=" + sent);
+        RefreshScriptRunStatus();
+    }
+
+    private static void TickGem6WaitStore(string cap, long now)
+    {
+        if (!Gem6BagSlotStillHas(_gem6WorkUid, _gem6BagIndex))
+        {
+            _gem6Moved++;
+            ClearAccountBankItemCache();
+            TryOpenRemoteAccountItemBank(cap);
+            _gem6BankIndex = -1;
+            _gem6StoreTries = 0;
+            _gem6Phase = Gem6PhaseWaitTake;
+            _gem6SinceMs = now;
+            _gem6Note = "已存，队长取 第" + _gem6Moved + "格";
+            RefreshScriptRunStatus();
+            return;
+        }
+
+        if (now - _gem6SinceMs < Gem6StepWaitMs)
+        {
+            return;
+        }
+
+        if (_gem6StoreTries >= Gem6MaxFails)
+        {
+            StopGem6Transfer("传递失败超过" + Gem6MaxFails + "次", false);
+            return;
+        }
+
+        Gem6SendStore(_gem6WorkUid, _gem6BagIndex, _gem6StoreTries + 1);
+    }
+
+    private static void TickGem6WaitTake(string cap, long now)
+    {
+        IList update;
+        if (!TryGetAccountBankUpdateItems(out update))
+        {
+            if (now - _gem6SinceMs > Gem6BankWaitMs)
+            {
+                TryOpenRemoteAccountItemBank(cap);
+                _gem6SinceMs = now;
+                _gem6Note = "等超银刷新再取";
+                RefreshScriptRunStatus();
+            }
+
+            return;
+        }
+
+        if (_gem6BankIndex < 0)
+        {
+            int bankIndex;
+            int pile;
+            if (!TryFindAccountBankGem6(update, out bankIndex, out pile))
+            {
+                if (now - _gem6SinceMs > Gem6BankWaitMs)
+                {
+                    _gem6Phase = Gem6PhaseWork;
+                    _gem6SinceMs = now;
+                    _gem6Note = "仓中暂无" + Gem6GemKeyword + "，继续";
+                    RefreshScriptRunStatus();
+                }
+
+                return;
+            }
+
+            if (!Gem6ReadyToTake(cap, Gem6PhaseWaitTake, now))
+            {
+                return;
+            }
+
+            Gem6SendTake(cap, bankIndex, pile, 1);
+            return;
+        }
+
+        if (!AccountBankSlotStillHasGem6(update, _gem6BankIndex))
+        {
+            _gem6BankIndex = -1;
+            _gem6ExpectPile = 0;
+            _gem6TakeTries = 0;
+            _gem6DidSort = false;
+            _gem6Phase = Gem6PhaseWork;
+            _gem6SinceMs = now;
+            _gem6Note = "已取，继续 第" + _gem6Moved + "格";
+            RefreshScriptRunStatus();
+            return;
+        }
+
+        if (now - _gem6SinceMs < Gem6StepWaitMs)
+        {
+            return;
+        }
+
+        if (!Gem6ReadyToTake(cap, Gem6PhaseWaitTake, now))
+        {
+            return;
+        }
+
+        if (_gem6TakeTries >= Gem6MaxFails)
+        {
+            StopGem6Transfer("传递失败超过" + Gem6MaxFails + "次", false);
+            return;
+        }
+
+        Gem6SendTake(cap, _gem6BankIndex, _gem6ExpectPile, _gem6TakeTries + 1);
+    }
+
+    /// <summary>队长包满先整理一次。整理过仍满也继续取，靠相同宝石堆叠；取不动再按失败次数停。</summary>
+    private static bool Gem6ReadyToTake(string cap, int resumePhase, long now)
+    {
+        if (!IsOpenBookBagFull(cap))
+        {
+            _gem6DidSort = false;
+            return true;
+        }
+
+        if (_gem6DidSort)
+        {
+            return true;
+        }
+
+        TrySendBackPackSort(cap);
+        _gem6DidSort = true;
+        _gem6SortResume = resumePhase;
+        _gem6Phase = Gem6PhaseSort;
+        _gem6SinceMs = now;
+        _gem6Note = "队长背包满，整理背包";
+        WriteLog("gem6 sort cap uid尾" + TailUid(cap));
+        RefreshScriptRunStatus();
+        return false;
+    }
+
+    private static void TickGem6Sort(string cap, long now)
+    {
+        if (now - _gem6SinceMs < Gem6SortWaitMs)
+        {
+            return;
+        }
+
+        var resume = _gem6SortResume;
+        if (resume != Gem6PhaseWork && resume != Gem6PhaseWaitTake)
+        {
+            resume = Gem6PhaseWork;
+        }
+
+        _gem6Phase = resume;
+        _gem6SinceMs = now;
+        _gem6Note = "整理完，继续取";
+        RefreshScriptRunStatus();
+    }
+
+    private static bool Gem6NameHit(object data, string keyword)
+    {
+        if (ItemDataMatchesKeyword(data, keyword))
+        {
+            return true;
+        }
+
+        var itemId = Convert.ToInt32(
+            GetMember(data, "Id") ?? GetProp(data, "Id")
+            ?? GetMember(data, "Itemid") ?? GetProp(data, "Itemid") ?? 0);
+        if (itemId <= 0)
+        {
+            return false;
+        }
+
+        return ItemDataMatchesKeyword(TryGetItemConfigById(itemId), keyword);
+    }
+
+    private static bool TryFindGem6Bag(out string uid, out int listIndex, out int pile, out int itemId)
+    {
+        uid = null;
+        listIndex = -1;
+        pile = 0;
+        itemId = 0;
+        var uids = CollectTeamOrMultiUids();
+        if (uids == null)
+        {
+            return false;
+        }
+
+        for (var u = 0; u < uids.Count; u++)
+        {
+            var who = uids[u];
+            var items = GetItemDatasFromUid(who);
+            if (items == null)
+            {
+                continue;
+            }
+
+            var start = Math.Min(FloraHealBagStart, items.Count);
+            for (var i = start; i < items.Count; i++)
+            {
+                var item = items[i];
+                if (item == null || Convert.ToInt32(GetMember(item, "useFlag") ?? 0) != 1)
+                {
+                    continue;
+                }
+
+                var data = GetMember(item, "data");
+                if (data == null || !Gem6NameHit(data, Gem6BagKeyword))
+                {
+                    continue;
+                }
+
+                uid = who;
+                listIndex = i;
+                pile = Convert.ToInt32(GetMember(data, "Pile") ?? GetProp(data, "Pile") ?? 1);
+                if (pile < 1)
+                {
+                    pile = 1;
+                }
+
+                itemId = Convert.ToInt32(GetMember(data, "Id") ?? GetProp(data, "Id") ?? 0);
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool Gem6SlotConsumed(string uid, int listIndex, int itemId, int pileBefore)
+    {
+        var items = GetItemDatasFromUid(uid);
+        if (items == null || listIndex < 0 || listIndex >= items.Count)
+        {
+            return false;
+        }
+
+        var item = items[listIndex];
+        if (item == null || Convert.ToInt32(GetMember(item, "useFlag") ?? 0) != 1)
+        {
+            return true;
+        }
+
+        var data = GetMember(item, "data");
+        if (data == null)
+        {
+            return true;
+        }
+
+        var id = Convert.ToInt32(GetMember(data, "Id") ?? GetProp(data, "Id") ?? 0);
+        if (itemId > 0 && id != itemId)
+        {
+            return true;
+        }
+
+        var pile = Convert.ToInt32(GetMember(data, "Pile") ?? GetProp(data, "Pile") ?? 1);
+        return pile < pileBefore;
+    }
+
+    private static void TickGem6Appraise(long now)
+    {
+        if (Gem6AppraiseDialogOpen())
+        {
+            if (now < _gem6AppraiseConfirmHoldUntil)
+            {
+                return;
+            }
+
+            if (TryHandleGem6AppraiseDialog())
+            {
+                _gem6SinceMs = now;
+                if (!_gem6AppraisePayPicked)
+                {
+                    _gem6AppraiseConfirmHoldUntil = now + 800;
+                }
+
+                _gem6Note = (_gem6AppraisePayPicked ? "已选鉴定消耗，等确定" : "已点鉴定确定")
+                            + " 失败" + _gem6AppraiseFails + "/" + Gem6AppraiseMaxFails;
+                RefreshScriptRunStatus();
+            }
+
+            return;
+        }
+
+        _gem6AppraisePayPicked = false;
+        _gem6AppraiseDialogLogged = null;
+
+        int index;
+        if (!TryFindGem6Unappraised(_gem6WorkUid, out index))
+        {
+            if (now < _gem6AppraiseSettleUntil)
+            {
+                _gem6Note = "等宝石进包，再鉴定";
+                return;
+            }
+
+            _gem6AppraiseWaiting = false;
+            _gem6AppraiseIndex = -1;
+            _gem6Phase = Gem6PhaseOpen;
+            _gem6SinceMs = now;
+            _gem6Note = "鉴定完成，继续开袋 已开" + _gem6Opened;
+            RefreshScriptRunStatus();
+            return;
+        }
+
+        if (!_gem6AppraiseWaiting || _gem6AppraiseIndex != index)
+        {
+            Gem6SendAppraise(_gem6WorkUid, index);
+            return;
+        }
+
+        if (!Gem6IndexStillUnappraised(_gem6WorkUid, index))
+        {
+            _gem6AppraiseWaiting = false;
+            _gem6AppraiseIndex = -1;
+            _gem6Note = "鉴定成功，继续扫背包";
+            RefreshScriptRunStatus();
+            return;
+        }
+
+        if (now - _gem6SinceMs < Gem6AppraiseWaitMs)
+        {
+            return;
+        }
+
+        var goldNow = GetPlayerBoundGold(_gem6WorkUid);
+        if (!_gem6AppraiseUseUnbind && goldNow <= _gem6AppraiseGoldBefore)
+        {
+            _gem6AppraiseUseUnbind = true;
+            WriteLog("gem6 appraise switch unbind gold uid尾" + TailUid(_gem6WorkUid));
+        }
+
+        _gem6AppraiseFails++;
+        _gem6AppraiseWaiting = false;
+        WriteLog("gem6 appraise fail " + _gem6AppraiseFails + "/" + Gem6AppraiseMaxFails
+                 + " idx=" + index
+                 + " ui=" + Gem6ActiveUiNames()
+                 + " wmdb=" + TrimGem6Dialog(Gem6ReadWmdbData()));
+        if (_gem6AppraiseFails >= Gem6AppraiseMaxFails)
+        {
+            StopGem6Transfer("鉴定失败超过" + Gem6AppraiseMaxFails + "次", false);
+            return;
+        }
+
+        _gem6Note = "鉴定未成功 " + _gem6AppraiseFails + "/" + Gem6AppraiseMaxFails + "，再鉴定";
+        RefreshScriptRunStatus();
+    }
+
+    private static void Gem6SendAppraise(string uid, int index)
+    {
+        var bound = GetPlayerBoundGold(uid);
+        if (bound <= 0)
+        {
+            _gem6AppraiseUseUnbind = true;
+        }
+
+        var flg = _gem6AppraiseUseUnbind ? 6 : 0;
+        var sent = Gem6TrySendAppraise(uid, index, flg);
+        _gem6AppraiseIndex = index;
+        _gem6AppraiseWaiting = true;
+        _gem6AppraiseGoldBefore = bound;
+        _gem6AppraiseUnbindBefore = GetPlayerUnbindGold(uid);
+        _gem6AppraisePayPicked = false;
+        _gem6AppraiseDialogLogged = null;
+        _gem6UiAtSend = Gem6ActiveUiNames();
+        _gem6SinceMs = sent ? NowMs() : NowMs() - Gem6AppraiseWaitMs;
+        _gem6Note = (sent ? "鉴定" : "鉴定发包失败")
+                    + (flg == 0 ? "绑定魔币" : "非绑定魔币")
+                    + " 格" + index
+                    + " 失败" + _gem6AppraiseFails + "/" + Gem6AppraiseMaxFails;
+        WriteLog("gem6 appraise uid尾" + TailUid(uid) + " idx=" + index
+                 + " flg=" + flg + " sent=" + sent
+                 + " bound=" + bound + " unbind=" + _gem6AppraiseUnbindBefore);
+        RefreshScriptRunStatus();
+    }
+
+    /// <summary>鉴定道具。Flg 0=绑定魔币，6=非绑定魔币。官方 SendProduction 不写 Flg，这里直发。</summary>
+    private static bool Gem6TrySendAppraise(string uid, int index, int flg)
+    {
+        try
+        {
+            var protoType = FindType("Proto_CS_Production");
+            if (protoType == null)
+            {
+                return false;
+            }
+
+            var proto = Activator.CreateInstance(protoType);
+            SetMember(proto, "Type", "鉴定道具");
+            SetMember(proto, "Haveitemindex", index);
+            SetMember(proto, "Haveitemindex2", -1);
+            SetMember(proto, "Haveitemindex3", -1);
+            SetMember(proto, "Flg", flg);
+            SetMember(proto, "KUid", uid ?? "");
+
+            var lss = FindType("LSSPROTO");
+            var opcodeField = lss?.GetField(
+                "LSSPROTO_PRODUCTION_FUNC",
+                BindingFlags.Public | BindingFlags.Static | BindingFlags.NonPublic);
+            var net = GetManagerInstance("NetManager");
+            if (opcodeField == null || net == null)
+            {
+                return false;
+            }
+
+            var send = FindNetSendMessage(net);
+            if (send == null)
+            {
+                return false;
+            }
+
+            send.Invoke(net, new object[] { opcodeField.GetValue(null), proto });
+            return true;
+        }
+        catch (Exception ex)
+        {
+            WriteLog("gem6 appraise EX " + RootMessage(ex));
+            return false;
+        }
+    }
+
+    private static bool TryFindGem6Unappraised(string uid, out int index)
+    {
+        index = -1;
+        var items = GetItemDatasFromUid(uid);
+        if (items == null)
+        {
+            return false;
+        }
+
+        var start = Math.Min(FloraHealBagStart, items.Count);
+        for (var i = start; i < items.Count; i++)
+        {
+            var item = items[i];
+            if (item == null || Convert.ToInt32(GetMember(item, "useFlag") ?? 0) != 1)
+            {
+                continue;
+            }
+
+            var data = GetMember(item, "data");
+            if (data == null || !Gem6NameHit(data, Gem6GemKeyword) || Gem6IsAppraised(data))
+            {
+                continue;
+            }
+
+            index = Convert.ToInt32(GetMember(data, "Index") ?? i);
+            return true;
+        }
+
+        return false;
+    }
+
+    private static bool Gem6IndexStillUnappraised(string uid, int index)
+    {
+        var items = GetItemDatasFromUid(uid);
+        if (items == null)
+        {
+            return true;
+        }
+
+        var start = Math.Min(FloraHealBagStart, items.Count);
+        for (var i = start; i < items.Count; i++)
+        {
+            var item = items[i];
+            if (item == null || Convert.ToInt32(GetMember(item, "useFlag") ?? 0) != 1)
+            {
+                continue;
+            }
+
+            var data = GetMember(item, "data");
+            if (data == null)
+            {
+                continue;
+            }
+
+            var idx = Convert.ToInt32(GetMember(data, "Index") ?? i);
+            if (idx != index)
+            {
+                continue;
+            }
+
+            return !Gem6IsAppraised(data);
+        }
+
+        return false;
+    }
+
+    /// <summary>鉴定标记 Flg bit4。置上表示已经鉴定。</summary>
+    private static bool Gem6IsAppraised(object data)
+    {
+        var flg = Convert.ToInt32(GetMember(data, "Flg") ?? GetProp(data, "Flg") ?? 0);
+        return (flg & JunkDropAppraisalFlag) != 0;
+    }
+
+    private static long GetPlayerBoundGold(string uid)
+    {
+        try
+        {
+            var player = GetPlayer(uid);
+            if (player == null)
+            {
+                return 0;
+            }
+
+            return Convert.ToInt64(GetMember(player, "gold") ?? 0);
+        }
+        catch
+        {
+            return 0;
+        }
+    }
+
+    private static bool Gem6AppraiseDialogOpen()
+    {
+        if (Gem6PanelActive("UseCurrencyTipsPanel") || Gem6PanelActive("MessageBoxPanel"))
+        {
+            return true;
+        }
+
+        if (Gem6WmdbLooksLikeAppraise(Gem6ReadWmdbData()))
+        {
+            return true;
+        }
+
+        if (!Gem6PanelActive("UI_WindowsMessage") && !Gem6PanelActive("NPCChatPanel"))
+        {
+            return false;
+        }
+
+        var text = Gem6ReadWindowsText();
+        return Gem6WmdbLooksLikeAppraise(text);
+    }
+
+    private static bool Gem6PanelActive(string typeName)
+    {
+        var panel = FindExistingUiByType(typeName, "FindUIPanelByType")
+                    ?? FindExistingUiByType(typeName, "FindChildPanelByType");
+        return panel != null && IsUnityObjectActive(panel);
+    }
+
+    private static string Gem6ActiveUiNames()
+    {
+        var names = new List<string>();
+        Gem6CollectActiveUi("mDicAllUIPanel", names, null);
+        Gem6CollectActiveUi("mDicAllChildPanel", names, null);
+        names.Sort(StringComparer.Ordinal);
+        return string.Join(",", names.ToArray());
+    }
+
+    private static string Gem6NewUiNames()
+    {
+        var nowNames = Gem6ActiveUiNames();
+        if (string.IsNullOrEmpty(nowNames))
+        {
+            return "";
+        }
+
+        var snap = "," + (_gem6UiAtSend ?? "") + ",";
+        var parts = nowNames.Split(',');
+        var fresh = new List<string>();
+        for (var i = 0; i < parts.Length; i++)
+        {
+            if (string.IsNullOrEmpty(parts[i]))
+            {
+                continue;
+            }
+
+            if (snap.IndexOf("," + parts[i] + ",", StringComparison.Ordinal) < 0)
+            {
+                fresh.Add(parts[i]);
+            }
+        }
+
+        return string.Join(",", fresh.ToArray());
+    }
+
+    private static void Gem6CollectActiveUi(string field, List<string> names, List<object> panels)
+    {
+        var map = GetStaticMember("UIManager", field) as System.Collections.IDictionary;
+        if (map == null)
+        {
+            return;
+        }
+
+        foreach (System.Collections.DictionaryEntry entry in map)
+        {
+            var panel = entry.Value;
+            if (panel == null || !IsUnityObjectActive(panel))
+            {
+                continue;
+            }
+
+            var key = entry.Key as Type;
+            var name = key != null ? key.Name : panel.GetType().Name;
+            if (names != null)
+            {
+                names.Add(name);
+            }
+
+            if (panels != null)
+            {
+                panels.Add(panel);
+            }
+        }
+    }
+
+    private static string Gem6ReadWmdbData()
+    {
+        try
+        {
+            var npc = GetManagerInstance("NpcManager");
+            var wmdb = npc == null ? null : GetMember(npc, "wmdb");
+            return Convert.ToString(GetMember(wmdb, "data") ?? "") ?? "";
+        }
+        catch
+        {
+            return "";
+        }
+    }
+
+    private static bool Gem6WmdbLooksLikeAppraise(string data)
+    {
+        if (string.IsNullOrEmpty(data))
+        {
+            return false;
+        }
+
+        return data.IndexOf("鉴定", StringComparison.Ordinal) >= 0
+               || data.IndexOf("成功", StringComparison.Ordinal) >= 0
+               || data.IndexOf("消耗", StringComparison.Ordinal) >= 0
+               || data.IndexOf("魔币", StringComparison.Ordinal) >= 0;
+    }
+
+    private static bool Gem6ClickNewPanelConfirm()
+    {
+        var fresh = Gem6NewUiNames();
+        if (string.IsNullOrEmpty(fresh))
+        {
+            return false;
+        }
+
+        var wanted = "," + fresh + ",";
+        var panels = new List<object>();
+        Gem6CollectActiveUi("mDicAllUIPanel", null, panels);
+        Gem6CollectActiveUi("mDicAllChildPanel", null, panels);
+        for (var i = 0; i < panels.Count; i++)
+        {
+            var panel = panels[i];
+            var name = panel.GetType().Name;
+            if (wanted.IndexOf("," + name + ",", StringComparison.Ordinal) < 0)
+            {
+                continue;
+            }
+
+            if (Gem6ClickPanelPayOrConfirm(panel))
+            {
+                WriteLog("gem6 appraise click panel " + name);
+                return true;
+            }
+
+            if (_gem6AppraiseDialogLogged == null || _gem6AppraiseDialogLogged.IndexOf("nobtn", StringComparison.Ordinal) < 0)
+            {
+                _gem6AppraiseDialogLogged = (_gem6AppraiseDialogLogged ?? "") + " nobtn";
+                WriteLog("gem6 appraise no confirm on " + name);
+            }
+        }
+
+        return false;
+    }
+
+    private static bool Gem6ClickPanelPayOrConfirm(object panel)
+    {
+        if (panel == null)
+        {
+            return false;
+        }
+
+        object pay = null;
+        string payTitle = null;
+        object ok = null;
+        string okTitle = null;
+        var flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+        var fields = panel.GetType().GetFields(flags);
+        for (var i = 0; i < fields.Length; i++)
+        {
+            var fieldType = fields[i].FieldType;
+            var typeName = fieldType == null ? "" : fieldType.Name;
+            if (typeName != "CustomButton" && typeName != "Button")
+            {
+                continue;
+            }
+
+            var btn = fields[i].GetValue(panel);
+            if (btn == null || !IsUnityObjectActive(btn))
+            {
+                continue;
+            }
+
+            var title = GetCustomButtonTitle(btn);
+            if (string.IsNullOrEmpty(title))
+            {
+                title = fields[i].Name;
+            }
+
+            if (Gem6IsPayButton(title))
+            {
+                if (pay == null || Gem6PreferThisPay(title))
+                {
+                    pay = btn;
+                    payTitle = title;
+                }
+            }
+            else if (IsDialogueSendName(title) || fields[i].Name == "m_Btn_Confirm")
+            {
+                ok = btn;
+                okTitle = title;
+            }
+        }
+
+        if (pay != null && !_gem6AppraisePayPicked)
+        {
+            if (!InvokeButtonClick(pay))
+            {
+                return false;
+            }
+
+            _gem6AppraisePayPicked = true;
+            _gem6AppraiseUseUnbind = !Gem6IsBoundPayName(payTitle);
+            WriteLog("gem6 appraise pick panel " + payTitle);
+            return true;
+        }
+
+        if (ok != null && InvokeButtonClick(ok))
+        {
+            _gem6AppraisePayPicked = false;
+            WriteLog("gem6 appraise click panel btn " + okTitle);
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>消耗窗先选货币，下一拍再点确定。结果窗直接点确定。</summary>
+    /// <summary>鉴定消耗窗：绑定魔币是第 0 项，非绑定是第 1 项。选完再点确定。</summary>
+    private static bool Gem6TryStepCurrencyTips()
+    {
+        var panel = FindExistingUiByType("UseCurrencyTipsPanel", "FindUIPanelByType");
+        if (panel == null || !IsUnityObjectActive(panel))
+        {
+            return false;
+        }
+
+        var tip = GetMember(panel, "mTipData");
+        var goldNeed = Convert.ToInt64(GetMember(tip, "money1Num") ?? GetProp(tip, "money1Num") ?? 0);
+        var coinNeed = Convert.ToInt64(GetMember(tip, "money2Num") ?? GetProp(tip, "money2Num") ?? 0);
+        var content = GetMember(panel, "m_Txt_Content");
+        var text = Convert.ToString(GetProp(content, "text") ?? GetMember(content, "text") ?? "") ?? "";
+        Gem6LogAppraiseDialogOnce("Currency", text + " gold=" + goldNeed + " coin=" + coinNeed);
+        var bound = GetPlayerBoundGold(_gem6WorkUid);
+        var useBound = !_gem6AppraiseUseUnbind && bound >= goldNeed;
+        if (!useBound)
+        {
+            _gem6AppraiseUseUnbind = true;
+        }
+
+        if (!_gem6AppraisePayPicked)
+        {
+            if (!Gem6InvokeCurrencyPick(panel, useBound ? 0 : 1))
+            {
+                return false;
+            }
+
+            _gem6AppraisePayPicked = true;
+            WriteLog("gem6 appraise pick currency " + (useBound ? "绑定" : "非绑定")
+                     + " need=" + (useBound ? goldNeed : coinNeed)
+                     + " bound=" + bound + " unbind=" + GetPlayerUnbindGold(_gem6WorkUid));
+            return true;
+        }
+
+        if (!Gem6InvokeCurrencyConfirm(panel))
+        {
+            return false;
+        }
+
+        _gem6AppraisePayPicked = false;
+        WriteLog("gem6 appraise click currency confirm");
+        return true;
+    }
+
+    private static bool Gem6InvokeCurrencyPick(object panel, int index)
+    {
+        try
+        {
+            var method = panel.GetType().GetMethod(
+                "OnClickMoneyBtnCallback",
+                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            if (method != null)
+            {
+                method.Invoke(panel, new object[] { index });
+                return true;
+            }
+        }
+        catch (Exception ex)
+        {
+            WriteLog("gem6 currency pick EX " + RootMessage(ex));
+        }
+
+        var money = GetMember(panel, index == 0 ? "m_Com_Money1Gold" : "m_Com_Money1Coins");
+        var btn = GetMember(money, "Button");
+        return btn != null && InvokeButtonClick(btn);
+    }
+
+    private static bool Gem6InvokeCurrencyConfirm(object panel)
+    {
+        try
+        {
+            var method = panel.GetType().GetMethod(
+                "OnClcikConfirmCallback",
+                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            if (method != null)
+            {
+                method.Invoke(panel, null);
+                return true;
+            }
+        }
+        catch (Exception ex)
+        {
+            WriteLog("gem6 currency confirm EX " + RootMessage(ex));
+        }
+
+        var confirm = GetMember(panel, "m_Btn_Confirm");
+        return confirm != null && InvokeButtonClick(confirm);
+    }
+
+    private static bool TryHandleGem6AppraiseDialog()
+    {
+        if (Gem6PanelActive("UseCurrencyTipsPanel"))
+        {
+            return Gem6TryStepCurrencyTips();
+        }
+
+        if (Gem6PanelActive("MessageBoxPanel"))
+        {
+            var text = Gem6ReadMessageBoxText(GetUiPanel("MessageBoxPanel"));
+            if (Gem6IsBagUsePrompt(text))
+            {
+                return Gem6ClickMessageBoxConfirmOnly(text);
+            }
+
+            return TryStepGem6MessageBoxPay(_gem6WorkUid);
+        }
+
+        return TryStepGem6WindowsPay();
+    }
+
+    /// <summary>开袋确认不是鉴定消耗。直接点确定，不把普通界面当成弹窗。</summary>
+    private static bool Gem6IsBagUsePrompt(string text)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return false;
+        }
+
+        return text.IndexOf("要使用吗", StringComparison.Ordinal) >= 0
+               || text.IndexOf("随机获得", StringComparison.Ordinal) >= 0;
+    }
+
+    private static bool Gem6ClickMessageBoxConfirmOnly(string text)
+    {
+        Gem6LogAppraiseDialogOnce("BagUse", text);
+        var panel = GetUiPanel("MessageBoxPanel");
+        var btn = panel == null ? null : GetMember(panel, "m_Btn_Confirm");
+        var clicked = btn != null && IsUnityObjectActive(btn) && InvokeButtonClick(btn);
+        if (!clicked)
+        {
+            clicked = TryConfirmMessageBoxPanel();
+        }
+
+        if (clicked)
+        {
+            _gem6AppraisePayPicked = false;
+            WriteLog("gem6 appraise dismiss bag prompt");
+        }
+
+        return clicked;
+    }
+
+    private static string Gem6ReadWindowsText()
+    {
+        var panel = FindExistingUiByType("UI_WindowsMessage", "FindUIPanelByType");
+        if (panel == null)
+        {
+            return Gem6ReadWmdbData();
+        }
+
+        var label = GetMember(panel, "m_Txt_Content");
+        var text = Convert.ToString(GetProp(label, "text") ?? GetMember(label, "text") ?? "") ?? "";
+        if (string.IsNullOrEmpty(text))
+        {
+            text = Gem6ReadWmdbData();
+        }
+
+        return text;
+    }
+
+    private static bool TryStepGem6MessageBoxPay(string uid)
+    {
+        var panel = GetUiPanel("MessageBoxPanel");
+        Gem6LogAppraiseDialogOnce("MessageBox", Gem6ReadMessageBoxText(panel));
+        if (!_gem6AppraisePayPicked)
+        {
+            Gem6ChooseAppraisePay(panel, uid);
+            _gem6AppraisePayPicked = true;
+            WriteLog("gem6 appraise pick pay uid尾" + TailUid(uid));
+            return true;
+        }
+
+        var clicked = false;
+        var btn = GetMember(panel, "m_Btn_Confirm");
+        if (btn != null && IsUnityObjectActive(btn) && InvokeButtonClick(btn))
+        {
+            clicked = true;
+        }
+
+        if (!clicked)
+        {
+            clicked = TryConfirmMessageBoxPanel();
+        }
+
+        if (clicked)
+        {
+            _gem6AppraisePayPicked = false;
+            WriteLog("gem6 appraise click confirm MessageBox");
+        }
+
+        return clicked;
+    }
+
+    private static bool TryStepGem6WindowsPay()
+    {
+        var panel = GetUiPanel("UI_WindowsMessage");
+        var text = "";
+        if (panel != null)
+        {
+            var label = GetMember(panel, "m_Txt_Content");
+            text = Convert.ToString(GetProp(label, "text") ?? GetMember(label, "text") ?? "") ?? "";
+        }
+
+        Gem6LogAppraiseDialogOnce("Windows", text);
+        var npcMgr = GetManagerInstance("NpcManager");
+        var wmdb = npcMgr == null ? null : GetMember(npcMgr, "wmdb");
+        var buttonData = wmdb == null ? null : GetMember(wmdb, "buttonData") as Array;
+        if (buttonData == null || buttonData.Length == 0)
+        {
+            return TryClickWindowsMessageOkOnly();
+        }
+
+        int moneyValue = -1;
+        string moneyName = null;
+        int okValue = -1;
+        string okName = null;
+        var dump = "";
+        for (var i = 0; i < buttonData.Length && i < 9; i++)
+        {
+            var btn = buttonData.GetValue(i);
+            if (btn == null)
+            {
+                continue;
+            }
+
+            var name = (Convert.ToString(GetMember(btn, "name") ?? "") ?? "").Trim();
+            var value = Convert.ToInt32(GetMember(btn, "value") ?? -1);
+            if (string.IsNullOrEmpty(name) || value < 0 || IsDialogueCancelName(name))
+            {
+                continue;
+            }
+
+            if (dump.Length > 0)
+            {
+                dump += ",";
+            }
+
+            dump += name + "=" + value;
+            if (Gem6IsPayButton(name))
+            {
+                if (Gem6PreferThisPay(name) || moneyValue < 0)
+                {
+                    moneyValue = value;
+                    moneyName = name;
+                }
+            }
+            else if (IsDialogueSendName(name))
+            {
+                okValue = value;
+                okName = name;
+            }
+        }
+
+        if (_gem6AppraiseDialogLogged != null && _gem6AppraiseDialogLogged.IndexOf("btns=", StringComparison.Ordinal) < 0)
+        {
+            WriteLog("gem6 appraise window btns " + dump + " text=" + TrimGem6Dialog(text));
+            _gem6AppraiseDialogLogged += " btns=" + dump;
+        }
+
+        if (moneyValue >= 0 && !_gem6AppraisePayPicked)
+        {
+            if (!SendPickedDialogue(npcMgr, wmdb, moneyValue, moneyName))
+            {
+                return false;
+            }
+
+            _gem6AppraisePayPicked = true;
+            _gem6AppraiseUseUnbind = !Gem6IsBoundPayName(moneyName);
+            WriteLog("gem6 appraise pick window " + moneyName);
+            return true;
+        }
+
+        if (okValue >= 0)
+        {
+            if (!SendPickedDialogue(npcMgr, wmdb, okValue, okName))
+            {
+                return TryClickWindowsMessageOkOnly();
+            }
+
+            _gem6AppraisePayPicked = false;
+            WriteLog("gem6 appraise click window " + okName);
+            return true;
+        }
+
+        if (moneyValue >= 0)
+        {
+            if (!SendPickedDialogue(npcMgr, wmdb, moneyValue, moneyName))
+            {
+                return false;
+            }
+
+            _gem6AppraisePayPicked = false;
+            WriteLog("gem6 appraise click window pay " + moneyName);
+            return true;
+        }
+
+        return TryClickWindowsMessageOkOnly();
+    }
+
+    private static void Gem6LogAppraiseDialogOnce(string kind, string text)
+    {
+        var key = kind + "|" + TrimGem6Dialog(text);
+        if (_gem6AppraiseDialogLogged == key
+            || (_gem6AppraiseDialogLogged != null && _gem6AppraiseDialogLogged.StartsWith(key, StringComparison.Ordinal)))
+        {
+            return;
+        }
+
+        _gem6AppraiseDialogLogged = key;
+        WriteLog("gem6 appraise dialog " + kind + " " + TrimGem6Dialog(text));
+    }
+
+    private static string TrimGem6Dialog(string text)
+    {
+        text = (text ?? "").Replace("\r", " ").Replace("\n", " ").Trim();
+        if (text.Length > 80)
+        {
+            text = text.Substring(0, 80);
+        }
+
+        return text;
+    }
+
+    private static string Gem6ReadMessageBoxText(object panel)
+    {
+        try
+        {
+            var info = GetMember(panel, "m_SeverInfo");
+            var msg = Convert.ToString(GetMember(info, "Msg") ?? GetProp(info, "Msg") ?? "") ?? "";
+            if (!string.IsNullOrEmpty(msg))
+            {
+                return msg;
+            }
+
+            var label = GetMember(panel, "m_Txt_ContentSever") ?? GetMember(panel, "m_Txt_ContentClient");
+            return Convert.ToString(GetProp(label, "text") ?? GetMember(label, "text") ?? "") ?? "";
+        }
+        catch
+        {
+            return "";
+        }
+    }
+
+    private static bool Gem6IsPayButton(string name)
+    {
+        var n = NormalizeDialogueBtnName(name);
+        return n.IndexOf("魔币", StringComparison.Ordinal) >= 0
+               || n.IndexOf("金币", StringComparison.Ordinal) >= 0;
+    }
+
+    private static bool Gem6IsBoundPayName(string name)
+    {
+        var n = NormalizeDialogueBtnName(name);
+        return n.IndexOf("绑定", StringComparison.Ordinal) >= 0
+               && n.IndexOf("非绑定", StringComparison.Ordinal) < 0
+               && n.IndexOf("不绑定", StringComparison.Ordinal) < 0;
+    }
+
+    private static bool Gem6PreferThisPay(string name)
+    {
+        var boundName = Gem6IsBoundPayName(name);
+        if (_gem6AppraiseUseUnbind || GetPlayerBoundGold(_gem6WorkUid) <= 0)
+        {
+            return !boundName;
+        }
+
+        return boundName;
+    }
+
+    private static void Gem6ChooseAppraisePay(object panel, string uid)
+    {
+        try
+        {
+            var info = GetMember(panel, "m_SeverInfo");
+            var rows = GetMember(info, "Info") as System.Collections.IList;
+            var bound = GetPlayerBoundGold(uid);
+            var unbind = GetPlayerUnbindGold(uid);
+            var boundSelect = -1;
+            var unbindSelect = -1;
+            if (rows != null)
+            {
+                for (var i = 0; i < rows.Count; i++)
+                {
+                    var row = rows[i];
+                    if (row == null)
+                    {
+                        continue;
+                    }
+
+                    var moneyType = Convert.ToInt32(GetMember(row, "MoneyType") ?? GetProp(row, "MoneyType") ?? -1);
+                    var need = Convert.ToInt64(GetMember(row, "Need") ?? GetProp(row, "Need") ?? 0);
+                    var select = Convert.ToInt32(GetMember(row, "Select") ?? GetProp(row, "Select") ?? i);
+                    if (moneyType == 0 && (need <= 0 || bound >= need))
+                    {
+                        boundSelect = select;
+                    }
+
+                    if (moneyType == 6 && (need <= 0 || unbind >= need))
+                    {
+                        unbindSelect = select;
+                    }
+                }
+            }
+
+            var chosen = -1;
+            if (!_gem6AppraiseUseUnbind && boundSelect >= 0)
+            {
+                chosen = boundSelect;
+            }
+            else if (unbindSelect >= 0)
+            {
+                chosen = unbindSelect;
+                _gem6AppraiseUseUnbind = true;
+            }
+            else if (boundSelect >= 0)
+            {
+                chosen = boundSelect;
+            }
+
+            if (chosen >= 0)
+            {
+                SetMember(panel, "m_selectId", chosen);
+            }
+            else
+            {
+                var selectId = Convert.ToInt32(GetMember(panel, "m_selectId") ?? -1);
+                if (selectId < 0)
+                {
+                    SetMember(panel, "m_selectId", 0);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            WriteLog("gem6 appraise pay EX " + RootMessage(ex));
+        }
+    }
+
+    /// <summary>开袋后的确定：服务器 MessageBox，或窗口按钮里的确定。</summary>
+    private static bool TryConfirmGem6Open()
+    {
+        try
+        {
+            var panel = GetUiPanel("MessageBoxPanel");
+            if (panel != null && IsUnityObjectActive(panel))
+            {
+                var select = Convert.ToInt32(GetMember(panel, "m_selectId") ?? -1);
+                if (select < 0)
+                {
+                    SetMember(panel, "m_selectId", 0);
+                }
+            }
+        }
+        catch
+        {
+            // ignore
+        }
+
+        if (TryConfirmMessageBoxPanel())
+        {
+            return true;
+        }
+
+        return TryPickWildExWindowsOk();
+    }
+
+    private static bool Gem6ConfirmDialogOpen()
+    {
+        if (IsUiPanelLikelyOpen("MessageBoxPanel"))
+        {
+            return true;
+        }
+
+        return IsDialoguePanelOpen();
+    }
+
+    private static bool Gem6TryUseSlot(string uid, int listIndex)
+    {
+        if (string.IsNullOrEmpty(uid) || listIndex < 0)
+        {
+            return false;
+        }
+
+        try
+        {
+            var itemMgr = GetManagerInstance("ItemManager");
+            if (itemMgr == null)
+            {
+                return false;
+            }
+
+            MethodInfo use = null;
+            foreach (var m in itemMgr.GetType().GetMethods(
+                         BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
+            {
+                if (m.Name != "SendUseItem")
+                {
+                    continue;
+                }
+
+                var ps = m.GetParameters();
+                if (ps.Length >= 4
+                    && ps[0].ParameterType == typeof(int)
+                    && ps[3].ParameterType == typeof(string))
+                {
+                    use = m;
+                    break;
+                }
+            }
+
+            if (use == null)
+            {
+                return false;
+            }
+
+            var x = 0;
+            var y = 0;
+            TryGetPlayerXY(out x, out y);
+            var psUse = use.GetParameters();
+            if (psUse.Length >= 7)
+            {
+                use.Invoke(itemMgr, new object[] { x, y, listIndex, uid, 0, -1, 1 });
+            }
+            else
+            {
+                use.Invoke(itemMgr, new object[] { x, y, listIndex, uid });
+            }
+
+            return true;
+        }
+        catch (Exception ex)
+        {
+            WriteLog("gem6 use EX " + RootMessage(ex));
+            return false;
+        }
+    }
+
+    private static bool TryFindGem6MemberGem(string capUid, out string uid, out int bagIndex)
+    {
+        uid = null;
+        bagIndex = -1;
+        var uids = CollectTeamOrMultiUids();
+        if (uids == null)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < uids.Count; i++)
+        {
+            var who = uids[i];
+            if (string.IsNullOrEmpty(who)
+                || string.Equals(who, capUid, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var items = GetItemDatasFromUid(who);
+            if (items == null)
+            {
+                continue;
+            }
+
+            var start = Math.Min(FloraHealBagStart, items.Count);
+            for (var s = start; s < items.Count; s++)
+            {
+                var item = items[s];
+                if (item == null || Convert.ToInt32(GetMember(item, "useFlag") ?? 0) != 1)
+                {
+                    continue;
+                }
+
+                var data = GetMember(item, "data");
+                if (data == null || !Gem6NameHit(data, Gem6GemKeyword) || IsBoundItem(data))
+                {
+                    continue;
+                }
+
+                uid = who;
+                bagIndex = Convert.ToInt32(GetMember(data, "Index") ?? s);
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool Gem6BagSlotStillHas(string uid, int index)
+    {
+        if (string.IsNullOrEmpty(uid) || index < 0)
+        {
+            return false;
+        }
+
+        var items = GetItemDatasFromUid(uid);
+        if (items == null)
+        {
+            return true;
+        }
+
+        var start = Math.Min(FloraHealBagStart, items.Count);
+        for (var i = start; i < items.Count; i++)
+        {
+            var item = items[i];
+            if (item == null || Convert.ToInt32(GetMember(item, "useFlag") ?? 0) != 1)
+            {
+                continue;
+            }
+
+            var data = GetMember(item, "data");
+            if (data == null || !Gem6NameHit(data, Gem6GemKeyword))
+            {
+                continue;
+            }
+
+            var idx = Convert.ToInt32(GetMember(data, "Index") ?? i);
+            if (idx == index)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool TryFindAccountBankGem6(IList update, out int bankIndex, out int pile)
+    {
+        bankIndex = -1;
+        pile = 0;
+        if (update == null)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < update.Count; i++)
+        {
+            var row = update[i];
+            if (row == null)
+            {
+                continue;
+            }
+
+            var itemId = Convert.ToInt32(GetMember(row, "Itemid") ?? GetProp(row, "Itemid") ?? 0);
+            if (itemId <= 0)
+            {
+                continue;
+            }
+
+            var cfg = TryGetItemConfigById(itemId);
+            if (cfg == null || !ItemDataMatchesKeyword(cfg, Gem6GemKeyword))
+            {
+                continue;
+            }
+
+            bankIndex = Convert.ToInt32(GetMember(row, "Index") ?? GetProp(row, "Index") ?? -1);
+            pile = Convert.ToInt32(GetMember(row, "Pile") ?? GetProp(row, "Pile") ?? 1);
+            if (pile < 1)
+            {
+                pile = 1;
+            }
+
+            if (bankIndex >= 0)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool AccountBankSlotStillHasGem6(IList update, int bankIndex)
+    {
+        if (update == null || bankIndex < 0)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < update.Count; i++)
+        {
+            var row = update[i];
+            if (row == null)
+            {
+                continue;
+            }
+
+            var idx = Convert.ToInt32(GetMember(row, "Index") ?? GetProp(row, "Index") ?? -1);
+            if (idx != bankIndex)
+            {
+                continue;
+            }
+
+            var itemId = Convert.ToInt32(GetMember(row, "Itemid") ?? GetProp(row, "Itemid") ?? 0);
+            if (itemId <= 0)
+            {
+                return false;
+            }
+
+            var cfg = TryGetItemConfigById(itemId);
+            return cfg != null && ItemDataMatchesKeyword(cfg, Gem6GemKeyword);
+        }
+
+        return false;
+    }
+
+    private static int CountGem6Gems(string uid)
+    {
+        var items = GetItemDatasFromUid(uid);
+        if (items == null)
+        {
+            return 0;
+        }
+
+        var n = 0;
+        var start = Math.Min(FloraHealBagStart, items.Count);
+        for (var i = start; i < items.Count; i++)
+        {
+            var item = items[i];
+            if (item == null || Convert.ToInt32(GetMember(item, "useFlag") ?? 0) != 1)
+            {
+                continue;
+            }
+
+            var data = GetMember(item, "data");
+            if (data == null || !Gem6NameHit(data, Gem6GemKeyword))
+            {
+                continue;
+            }
+
+            var pile = Convert.ToInt32(GetMember(data, "Pile") ?? GetProp(data, "Pile") ?? 1);
+            if (pile < 1)
+            {
+                pile = 1;
+            }
+
+            n += pile;
+        }
+
+        return n;
+    }
+
     // ========== 单向道具交易 A→B ==========
 
     /// <summary>交易发包/比对一律用本窗 MainPlayerUid（官方也用这个，勿用队伍队长）。</summary>
@@ -26021,6 +30999,18 @@ public static partial class SeqChapterTestUi
             return "无匹配道具";
         }
 
+        return OpenPlayerTradeSender(fromControl, uid, partnerUid, keyword, idxs, maxSlots);
+    }
+
+    /// <summary>给出方开窗。idxs 已是要摆上的背包格，官方单次最多 20 格。</summary>
+    private static string OpenPlayerTradeSender(
+        bool fromControl, string uid, string partnerUid, string keyword, List<int> idxs, int maxSlots)
+    {
+        if (idxs == null || idxs.Count == 0)
+        {
+            return "无匹配道具";
+        }
+
         // 官方单次最多 20 格。背包再空、中控传得再大，这一笔也不超过 20。
         var cap = PlayerTradeDefaultLimit;
         if (maxSlots > 0 && maxSlots < cap)
@@ -26085,6 +31075,9 @@ public static partial class SeqChapterTestUi
         _playerTradeResultTipOk = false;
         _playerTradeResultTipFail = false;
         _playerTradeResultTip = "";
+        _playerTradePetMode = false;
+        _playerTradePetIndex = -1;
+        _playerTradePetCountBefore = 0;
     }
 
     private static void StopPlayerTrade(string reason, bool success)
@@ -26098,9 +31091,10 @@ public static partial class SeqChapterTestUi
         _playerTradePhase = PtPhaseIdle;
         _playerTradeNote = reason ?? "";
         var role = _playerTradeRole == PlayerTradeRoleSender ? "给出" : "接收";
-        var msg = "道具交易" + role + " " + (reason ?? "");
+        var title = _playerTradePetMode ? GoldPetKindName() + "交易" : "道具交易";
+        var msg = title + role + " " + (reason ?? "");
         SetControlResult(success, msg);
-        Tip((success ? "道具交易成功：" : "道具交易失败：") + (reason ?? ""));
+        Tip((success ? title + "成功：" : title + "失败：") + (reason ?? ""));
         WriteLog("player-trade stop ok=" + success + " role=" + _playerTradeRole + " " + reason);
         _playerTradeRole = 0;
         _playerTradeBagIndexes = null;
@@ -26197,12 +31191,17 @@ public static partial class SeqChapterTestUi
 
                 break;
             case PtPhaseLock:
-                // 与交易切页同一套：开窗后等对方锁/摆货或约 3s → 锁定 → 双方锁齐就确认
+                // 必须看到对方摆货或锁定才锁。空等 3 秒就锁并确认，会被记成成功，下一笔撞上没关的交易。
                 if (!_playerTradeSelfLocked)
                 {
-                    var ready = _playerTradeOtherLocked
-                                || _playerTradeOtherPut
-                                || now - _playerTradeSinceMs >= PlayerTradeStepWaitMs * 2;
+                    var ready = _playerTradeOtherLocked || _playerTradeOtherPut;
+                    if (!ready && now - _playerTradeSinceMs >= 12000)
+                    {
+                        TryTradeSendClose();
+                        StopPlayerTrade("对方未摆货", false);
+                        return;
+                    }
+
                     if (ready)
                     {
                         var me = TradeSelfUid();
@@ -26234,6 +31233,24 @@ public static partial class SeqChapterTestUi
             case PtPhaseWaitResult:
                 _playerTradeNote = "等交易结果…";
                 // Tip 迟迟不来：确认后短等，用空格变化兜底（不强制等对方确认 SC）
+                if (_playerTradePetMode && _playerTradeSelfConfirmed && now - _playerTradeSinceMs > 4000)
+                {
+                    var uidPet = TradeSelfUid();
+                    var got = GoldPetOccupied(uidPet);
+                    if (got > _playerTradePetCountBefore)
+                    {
+                        _playerTradeResultTipOk = true;
+                        _playerTradeResultTip = "确认后宠物增加";
+                    }
+                    else if (now - _playerTradeSinceMs > 12000)
+                    {
+                        _playerTradeResultTipFail = true;
+                        _playerTradeResultTip = "确认后没收到宠物";
+                    }
+
+                    break;
+                }
+
                 if (_playerTradeSelfConfirmed && now - _playerTradeSinceMs > 4000)
                 {
                     var uid = TradeSelfUid();
@@ -26242,16 +31259,6 @@ public static partial class SeqChapterTestUi
                     {
                         _playerTradeResultTipOk = true;
                         _playerTradeResultTip = "确认后空格减少";
-                    }
-                    else if (_playerTradeOtherConfirmed && now - _playerTradeSinceMs > 6000)
-                    {
-                        _playerTradeResultTipOk = true;
-                        _playerTradeResultTip = "双方已确认(兜底)";
-                    }
-                    else if (now - _playerTradeSinceMs > 12000)
-                    {
-                        _playerTradeResultTipOk = true;
-                        _playerTradeResultTip = "确认后超时兜底";
                     }
                 }
 
@@ -26274,14 +31281,29 @@ public static partial class SeqChapterTestUi
                 }
                 else if (now - _playerTradeSinceMs > 20000)
                 {
+                    TryTradeSendClose();
                     StopPlayerTrade("对方未接受/未开窗", false);
                 }
 
                 break;
             case PtPhasePut:
+                if (_playerTradePetMode && !GoldPetEnsureRest(TradeSelfUid(), _playerTradePetIndex, now))
+                {
+                    _playerTradeNote = "改休息";
+                    if (now - _playerTradeSinceMs > 8000)
+                    {
+                        StopPlayerTrade("宠物没改成休息", false);
+                    }
+
+                    break;
+                }
+
                 if (!_playerTradePutSent)
                 {
-                    if (!TryTradeSendPutItems(_playerTradeBagIndexes))
+                    var putOk = _playerTradePetMode
+                        ? TryTradeSendPutPets(_playerTradePetIndex)
+                        : TryTradeSendPutItems(_playerTradeBagIndexes);
+                    if (!putOk)
                     {
                         StopPlayerTrade("摆货发包失败", false);
                         return;
@@ -26289,7 +31311,9 @@ public static partial class SeqChapterTestUi
 
                     _playerTradePutSent = true;
                     _playerTradeSinceMs = now;
-                    _playerTradeNote = "已摆货 n=" + (_playerTradeBagIndexes != null ? _playerTradeBagIndexes.Count : 0);
+                    _playerTradeNote = _playerTradePetMode
+                        ? "已摆宠物"
+                        : ("已摆货 n=" + (_playerTradeBagIndexes != null ? _playerTradeBagIndexes.Count : 0));
                 }
 
                 if (_playerTradePutSent && now - _playerTradeSinceMs >= PlayerTradeStepWaitMs)
@@ -26330,6 +31354,23 @@ public static partial class SeqChapterTestUi
                 break;
             case PtPhaseWaitResult:
                 _playerTradeNote = "等交易结果…";
+                if (_playerTradePetMode && _playerTradeSelfConfirmed && now - _playerTradeSinceMs > 4000)
+                {
+                    var uidPet = TradeSelfUid();
+                    if (!GoldPetHasIndex(uidPet, _playerTradePetIndex))
+                    {
+                        _playerTradeResultTipOk = true;
+                        _playerTradeResultTip = "确认后宠物已交出";
+                    }
+                    else if (now - _playerTradeSinceMs > 12000)
+                    {
+                        _playerTradeResultTipFail = true;
+                        _playerTradeResultTip = "确认后宠物还在";
+                    }
+
+                    break;
+                }
+
                 if (_playerTradeSelfConfirmed && now - _playerTradeSinceMs > 4000)
                 {
                     var uid = TradeSelfUid();
@@ -26338,16 +31379,6 @@ public static partial class SeqChapterTestUi
                     {
                         _playerTradeResultTipOk = true;
                         _playerTradeResultTip = "确认后空格增加";
-                    }
-                    else if (_playerTradeOtherConfirmed && now - _playerTradeSinceMs > 6000)
-                    {
-                        _playerTradeResultTipOk = true;
-                        _playerTradeResultTip = "双方已确认(兜底)";
-                    }
-                    else if (now - _playerTradeSinceMs > 12000)
-                    {
-                        _playerTradeResultTipOk = true;
-                        _playerTradeResultTip = "确认后超时兜底";
                     }
                 }
 
@@ -26684,11 +31715,6 @@ public static partial class SeqChapterTestUi
     /// <summary>钩住 NetManager 交易回调（包装原 TradeManager 监听，不替换丢逻辑）。</summary>
     private static bool EnsurePlayerTradeNetHook()
     {
-        if (_playerTradeNetHooked && _playerTradeHookDelegate != null)
-        {
-            return true;
-        }
-
         try
         {
             var net = GetManagerInstance("NetManager");
@@ -26727,6 +31753,13 @@ public static partial class SeqChapterTestUi
                 orig = dic[opcode];
             }
 
+            if (_playerTradeHookDelegate != null && ReferenceEquals(orig, _playerTradeHookDelegate))
+            {
+                _playerTradeNetHooked = true;
+                return true;
+            }
+
+            var rebound = _playerTradeNetHooked;
             _playerTradeOrigListener = orig;
             var actionType = typeof(Action<byte[]>);
             _playerTradeHookDelegate = Delegate.CreateDelegate(
@@ -26744,7 +31777,7 @@ public static partial class SeqChapterTestUi
 
             reg.Invoke(net, new object[] { opcode, _playerTradeHookDelegate });
             _playerTradeNetHooked = true;
-            WriteLog("player-trade net hook ok orig=" + (orig != null));
+            WriteLog("player-trade net hook " + (rebound ? "rebind" : "ok") + " orig=" + (orig != null));
             TryHookNotifyTipForTrade();
             return true;
         }
@@ -26850,6 +31883,25 @@ public static partial class SeqChapterTestUi
         _playerTradeTipHooked = true;
     }
 
+    /// <summary>Flg 含 0x10（绑定道具）则不能交易、不能进超银。</summary>
+    private static bool IsBoundItem(object data)
+    {
+        if (data == null)
+        {
+            return false;
+        }
+
+        try
+        {
+            var flg = Convert.ToInt32(GetMember(data, "Flg") ?? GetProp(data, "Flg") ?? 0);
+            return (flg & CrystalChallengeBindFlag) != 0;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     private static List<int> CollectBagIndexesByKeyword(string uid, string keyword)
     {
         var list = new List<int>();
@@ -26877,7 +31929,7 @@ public static partial class SeqChapterTestUi
                 }
 
                 var data = GetMember(item, "data");
-                if (!ItemDataMatchesKeyword(data, keyword))
+                if (!BagDataMatchesKeyword(data, keyword) || IsBoundItem(data))
                 {
                     continue;
                 }
@@ -27381,6 +32433,18 @@ public static partial class SeqChapterTestUi
             any = true;
         }
 
+        if (_petTradeComposeActive)
+        {
+            StopPetTradeCompose("用户停止", false);
+            any = true;
+        }
+
+        if (_goldPetActive)
+        {
+            StopGoldPet("用户停止", false);
+            any = true;
+        }
+
         if (!any)
         {
             SetControlResult(true, "交易已停止");
@@ -27712,7 +32776,7 @@ public static partial class SeqChapterTestUi
             return "已启动";
         }
 
-        // 堆叠=每格上限；总预算=空格×堆叠（5空×20=最多取100）
+        // 背包堆叠=背包每格堆叠量；总预算=空格×堆叠（5空×20=最多取100）
         var budget = empty * stackSize;
         if (budget < 1)
         {
@@ -27733,7 +32797,7 @@ public static partial class SeqChapterTestUi
         _tradeBankTakeSinceMs = _tradeBankTakeStartMs;
         _tradeBankTakeNote = "开超银";
         SetControlResult(false, "进行中 超银取");
-        Tip("交易超银取：「" + _tradeBankTakeKeyword + "」堆叠" + stackSize
+        Tip("交易超银取：「" + _tradeBankTakeKeyword + "」背包堆叠" + stackSize
             + " 空" + empty + " 最多" + budget);
         WriteLog("trade-bank-take start kw=" + _tradeBankTakeKeyword
                  + " stack=" + stackSize + " empty=" + empty + " budget=" + budget);
@@ -28075,10 +33139,15 @@ public static partial class SeqChapterTestUi
         RefreshScriptRunStatus();
     }
 
-    private static bool TryFindAccountBankByKeyword(IList update, string keyword, out int bankIndex, out int pile)
+    /// <summary>挑一格能一次取出 need 的；没有就挑数量最多的那格。</summary>
+    private static bool TryFindAccountBankByKeyword(IList update, string keyword, int need, out int bankIndex, out int pile)
     {
         bankIndex = -1;
         pile = 0;
+        var bestCoverIndex = -1;
+        var bestCoverPile = 0;
+        var bestAnyIndex = -1;
+        var bestAnyPile = 0;
         if (update == null || string.IsNullOrEmpty(keyword))
         {
             return false;
@@ -28101,7 +33170,6 @@ public static partial class SeqChapterTestUi
             var cfg = TryGetItemConfigById(itemId);
             if (cfg == null || !ItemDataMatchesKeyword(cfg, keyword))
             {
-                // 行上也可能带 Name
                 var rowName = Convert.ToString(GetMember(row, "Name") ?? GetProp(row, "Name") ?? "") ?? "";
                 if (rowName.IndexOf(keyword, StringComparison.Ordinal) < 0)
                 {
@@ -28109,17 +33177,43 @@ public static partial class SeqChapterTestUi
                 }
             }
 
-            bankIndex = Convert.ToInt32(GetMember(row, "Index") ?? GetProp(row, "Index") ?? -1);
-            pile = Convert.ToInt32(GetMember(row, "Pile") ?? GetProp(row, "Pile") ?? 1);
-            if (pile < 1)
+            var index = Convert.ToInt32(GetMember(row, "Index") ?? GetProp(row, "Index") ?? -1);
+            var rowPile = Convert.ToInt32(GetMember(row, "Pile") ?? GetProp(row, "Pile") ?? 1);
+            if (index < 0)
             {
-                pile = 1;
+                continue;
             }
 
-            if (bankIndex >= 0)
+            if (rowPile < 1)
             {
-                return true;
+                rowPile = 1;
             }
+
+            if (rowPile > bestAnyPile)
+            {
+                bestAnyPile = rowPile;
+                bestAnyIndex = index;
+            }
+
+            if (need > 0 && rowPile >= need && (bestCoverIndex < 0 || rowPile < bestCoverPile))
+            {
+                bestCoverPile = rowPile;
+                bestCoverIndex = index;
+            }
+        }
+
+        if (bestCoverIndex >= 0)
+        {
+            bankIndex = bestCoverIndex;
+            pile = bestCoverPile;
+            return true;
+        }
+
+        if (bestAnyIndex >= 0)
+        {
+            bankIndex = bestAnyIndex;
+            pile = bestAnyPile;
+            return true;
         }
 
         return false;
@@ -28232,7 +33326,7 @@ public static partial class SeqChapterTestUi
 
                     int bankIndex;
                     int pile;
-                    if (!TryFindAccountBankByKeyword(update, _tradeBankTakeKeyword, out bankIndex, out pile))
+                    if (!TryFindAccountBankByKeyword(update, _tradeBankTakeKeyword, remain, out bankIndex, out pile))
                     {
                         StopTradeBankTake(
                             "超银无货 taken=" + _tradeBankTakeTaken,
@@ -28240,17 +33334,8 @@ public static partial class SeqChapterTestUi
                         return;
                     }
 
-                    // 每次最多取「堆叠」瓶；且不超过剩余预算
-                    var takeNum = pile;
-                    if (takeNum > _tradeBankTakeStack)
-                    {
-                        takeNum = _tradeBankTakeStack;
-                    }
-
-                    if (takeNum > remain)
-                    {
-                        takeNum = remain;
-                    }
+                    // 空格×堆叠已算进预算。一格够就一次取完，不再按堆叠拆成多次。
+                    var takeNum = pile < remain ? pile : remain;
 
                     if (takeNum < 1)
                     {
@@ -28544,7 +33629,7 @@ public static partial class SeqChapterTestUi
             }
 
             var data = GetMember(item, "data");
-            if (data == null || !IsBagItemEnchantStone(data))
+            if (data == null || !IsBagItemEnchantStone(data) || IsBoundItem(data))
             {
                 continue;
             }
@@ -28929,7 +34014,7 @@ public static partial class SeqChapterTestUi
 
         if (!inBattle && _dojoRunPrevInBattle)
         {
-            // 先战斗结果，再（胜利时）确认 9201 + 检血
+            // 先战斗结果，再（胜利时）确认 9201 后续打
             if (_dojoRunPhase == DojoRunInBattle || _dojoRunPhase == DojoRunWaitBattle)
             {
                 if (TryDojoHandleBattleEnded(floor, floorName, now))
@@ -28970,6 +34055,20 @@ public static partial class SeqChapterTestUi
             DojoRunBeginExitThenStop(
                 "第" + _dojoRunLayer + "道场已达或超过目标" + GetDojoTargetLayer() + "，退出并停止");
             return;
+        }
+
+        if (_dojoRunPhase == DojoRunReturn
+            || _dojoRunPhase == DojoRunWaitReturn
+            || _dojoRunPhase == DojoRunNavWarp
+            || _dojoRunPhase == DojoRunWaitWarp
+            || _dojoRunPhase == DojoRunNavOpen)
+        {
+            _dojoRunPhase = DojoRunTalkOpen;
+            _dojoRunLastLookMs = 0;
+            _dojoRunWarpWaitSinceMs = 0;
+            _dojoRunUiStep = 0;
+            _dojoRunUiStepMs = 0;
+            _dojoRunNote = "打开挑战·百人";
         }
 
         switch (_dojoRunPhase)
@@ -29084,13 +34183,13 @@ public static partial class SeqChapterTestUi
 
                 _dojoRunPhase = DojoRunWaitExit;
                 _dojoRunExitSinceMs = now;
-                _dojoRunNote = "已发退出道场，等1154";
+                _dojoRunNote = "已发退出道场，等离开9201";
                 WriteLog("dojo-run exit try=" + _dojoRunExitTries);
                 break;
 
             case DojoRunWaitExit:
                 TryConfirmMessageBoxPanel();
-                if (floor == DojoWarpTargetFloor)
+                if (!IsInsideDojoMap(floor, floorName))
                 {
                     if (_dojoRunExitThenStop)
                     {
@@ -29101,12 +34200,11 @@ public static partial class SeqChapterTestUi
 
                     if (_dojoRunExpectExitReenter)
                     {
-                        DojoRunBeginFloraThenRestart("已退到1154，法兰治疗→回城点6重跑");
+                        DojoRunBeginFloraThenRestart("已退出道场，去法兰治疗");
                         break;
                     }
 
-                    // 非低血退出路径落到此处：仍从脚本头重跑
-                    DojoRunBeginReturn("已退到1154，回城点6重跑");
+                    DojoRunBeginReturn("已退出道场，打开挑战·百人");
                     break;
                 }
 
@@ -29114,7 +34212,7 @@ public static partial class SeqChapterTestUi
                 {
                     if (_dojoRunExitTries >= 5)
                     {
-                        StopDojoRun("退出道场多次未到1154");
+                        StopDojoRun("退出道场多次仍在场内");
                         return;
                     }
 
@@ -29123,7 +34221,7 @@ public static partial class SeqChapterTestUi
                     break;
                 }
 
-                _dojoRunNote = "等退出到1154 现" + floor + " " + floorName;
+                _dojoRunNote = "等离开道场 现" + floor + " " + floorName;
                 break;
 
             case DojoRunWaitFloraHeal:
@@ -29136,7 +34234,7 @@ public static partial class SeqChapterTestUi
 
                 if (_floraHealLastOk)
                 {
-                    DojoRunBeginReturn("治疗完成，回城点6重跑");
+                    DojoRunBeginReturn("治疗完成，打开挑战·百人");
                     break;
                 }
 
@@ -29185,67 +34283,73 @@ public static partial class SeqChapterTestUi
                 break;
 
             case DojoRunTalkOpen:
-                // 必须对话 NPC 打开面板，禁止发「百人道场」协议开面板
-                if (IsDojoEntryPanelOpen())
+                if (_dojoRunWarpWaitSinceMs <= 0)
                 {
-                    _dojoRunNpcPauseUntilMs = 0;
-                    _dojoRunPhase = DojoRunEnter;
-                    _dojoRunLastEnterMs = 0;
-                    _dojoRunNote = "面板已开，点进入道场";
+                    _dojoRunWarpWaitSinceMs = now;
+                }
+
+                if (now - _dojoRunWarpWaitSinceMs >= 20000)
+                {
+                    StopDojoRun("打开挑战·百人超时");
+                    return;
+                }
+
+                if (_dojoRunUiStep >= 1 && !IsUiPanelLikelyOpen("BOSSChallengePanel"))
+                {
+                    _dojoRunUiStep = 0;
+                    _dojoRunUiStepMs = 0;
+                }
+
+                if (_dojoRunUiStep <= 0)
+                {
+                    if (!TryEnsureDojoChallengePanel())
+                    {
+                        _dojoRunNote = "打开挑战失败，重试";
+                        break;
+                    }
+
+                    if (!IsUiPanelLikelyOpen("BOSSChallengePanel"))
+                    {
+                        _dojoRunNote = "等挑战界面";
+                        break;
+                    }
+
+                    _dojoRunUiStep = 1;
+                    _dojoRunUiStepMs = now;
+                    _dojoRunNote = "已打开挑战，1秒后切百人";
                     break;
                 }
 
-                if (IsDialoguePanelOpen())
+                if (_dojoRunUiStep == 1)
                 {
-                    _dojoRunNpcPauseUntilMs = 0;
-                    if (!_dojoRunOpenTalkPicked)
+                    if (now - _dojoRunUiStepMs < DojoUiPauseMs)
                     {
-                        if (TryPickFirstDialogueOption() || TryAutoPickDialogue())
-                        {
-                            _dojoRunOpenTalkPicked = true;
-                            _dojoRunNote = "已点对话，等面板";
-                        }
-                        else
-                        {
-                            TryAutoPickDialogue();
-                            _dojoRunNote = "对话中…";
-                        }
-                    }
-                    else
-                    {
-                        TryAutoPickDialogue();
-                        _dojoRunNote = "等面板打开…";
+                        var left = (DojoUiPauseMs - (now - _dojoRunUiStepMs) + 999) / 1000;
+                        _dojoRunNote = "已打开挑战，" + left + "秒后切百人";
+                        break;
                     }
 
+                    if (!TrySwitchDojoChallengeTab())
+                    {
+                        _dojoRunNote = "切百人页失败，重试";
+                        break;
+                    }
+
+                    _dojoRunUiStep = 2;
+                    _dojoRunUiStepMs = 0;
+                    _dojoRunNote = "已切百人，等面板";
                     break;
                 }
 
-                if (_dojoRunNpcPauseUntilMs > 0 && now < _dojoRunNpcPauseUntilMs)
+                if (!IsDojoEntryPanelOpen())
                 {
-                    var left = (_dojoRunNpcPauseUntilMs - now + 999) / 1000;
-                    _dojoRunNote = "NPC前等待 " + left + "s";
+                    _dojoRunNote = "等百人面板";
                     break;
                 }
 
-                _dojoRunNpcPauseUntilMs = 0;
-                if (_dojoRunLastLookMs == 0 || now - _dojoRunLastLookMs >= DojoLookRetryMs)
-                {
-                    var obj = FindNpcObjIndexByNameOrPos(
-                        DojoOpenNpcName, DojoOpenNpcName, DojoOpenNpcX, DojoOpenNpcY);
-                    if (obj >= 0 && FullScriptSendLookNpc(obj))
-                    {
-                        _dojoRunOpenTalkPicked = false;
-                        _dojoRunNote = "已点NPC「百人道场」";
-                        WriteLog("dojo-run open LookNpc obj=" + obj);
-                    }
-                    else
-                    {
-                        _dojoRunNote = "未找到NPC「百人道场」@" + DojoOpenNpcX + "," + DojoOpenNpcY;
-                    }
-
-                    _dojoRunLastLookMs = now;
-                }
-
+                _dojoRunPhase = DojoRunEnter;
+                _dojoRunLastEnterMs = 0;
+                _dojoRunNote = "百人面板已开，发送进入";
                 break;
 
             case DojoRunEnter:
@@ -29262,7 +34366,10 @@ public static partial class SeqChapterTestUi
                     _dojoRunPhase = DojoRunTalkOpen;
                     _dojoRunOpenTalkPicked = false;
                     _dojoRunLastLookMs = 0;
-                    _dojoRunNote = "面板未开，回去对话NPC";
+                    _dojoRunUiStep = 0;
+                    _dojoRunUiStepMs = 0;
+                    _dojoRunWarpWaitSinceMs = 0;
+                    _dojoRunNote = "面板未开，重新打开挑战·百人";
                     break;
                 }
 
@@ -29270,13 +34377,13 @@ public static partial class SeqChapterTestUi
                 {
                     if (TryDojoClickEnter())
                     {
-                        _dojoRunNote = "已点进入，等进道场";
+                        _dojoRunNote = "已发送进入，等进道场";
                         _dojoRunPhase = DojoRunWaitFloor;
-                        WriteLog("dojo-run enter clicked");
+                        WriteLog("dojo-run enter sent");
                     }
                     else
                     {
-                        _dojoRunNote = "未点到进入：面板在但无按钮";
+                        _dojoRunNote = "发送进入失败，等面板数据";
                     }
 
                     _dojoRunLastEnterMs = now;
@@ -29323,7 +34430,7 @@ public static partial class SeqChapterTestUi
                     {
                         if (_dojoRunExpectExitReenter)
                         {
-                            DojoRunBeginFloraThenRestart("已在1154，法兰治疗→回城点6重跑");
+                            DojoRunBeginFloraThenRestart("已退出道场，去法兰治疗");
                             break;
                         }
 
@@ -29331,7 +34438,7 @@ public static partial class SeqChapterTestUi
                         return;
                     }
 
-                    DojoRunBeginReturn("不在道场内，重头回城");
+                    DojoRunBeginReturn("不在道场内，打开挑战·百人");
                     break;
                 }
 
@@ -29465,18 +34572,21 @@ public static partial class SeqChapterTestUi
                     return;
                 }
 
-                string hpDetail;
-                if (DojoTeamOrPetHpBelowHalf(out hpDetail))
+                if (GetDojoTargetLayer() >= 31)
                 {
-                    Tip("百人低血退出：" + hpDetail);
-                    DojoRunBeginExitForHeal("低血(" + hpDetail + ")退出道场重进");
-                    break;
+                    string hpDetail;
+                    if (DojoTeamOrPetHpBelowHalf(out hpDetail))
+                    {
+                        Tip("百人低血退出：" + hpDetail);
+                        DojoRunBeginExitForHeal("低血(" + hpDetail + ")退出道场→治疗");
+                        break;
+                    }
                 }
 
                 _dojoRunPhase = DojoRunNav;
                 _dojoRunLastNavMs = 0;
                 _dojoRunTalkPicked = false;
-                _dojoRunNote = "血量健康，下层：" + FormatDojoLayerLabel() + " 去(15,10)";
+                _dojoRunNote = "下层：" + FormatDojoLayerLabel() + " 去(15,10)";
                 WriteLog("dojo-run next layer=" + _dojoRunLayer + " name=" + floorName);
                 break;
         }
@@ -29489,7 +34599,7 @@ public static partial class SeqChapterTestUi
         if (!_dojoHellActive)
         {
             return "噩梦百人: 未启动 层" + GetDojoHellFloor()
-                   + "\n每轮：法兰治疗→回城点6→进图对话；十连打完重头；战败停止";
+                   + "\n每轮直接打开挑战·百人；十连打完重头；难度>2则退出治疗，治完再查出战宠；战败停止";
         }
 
         return "噩梦百人: " + DojoHellPhaseName(_dojoHellPhase)
@@ -29509,7 +34619,7 @@ public static partial class SeqChapterTestUi
             case HellNavWarp: return "走(238,64)";
             case HellWaitWarp: return "等切1154";
             case HellNavOpen: return "走(39,31)";
-            case HellTalkOpen: return "对话开面板";
+            case HellTalkOpen: return "打开挑战·百人";
             case HellPickFloor: return "查次数并挑战";
             case HellWaitMap: return "等进噩梦图";
             case HellNav: return "走到(15,10)";
@@ -29687,6 +34797,13 @@ public static partial class SeqChapterTestUi
 
     private static void TryLoadDojoLayerForLoginPhone()
     {
+        var now = NowMs();
+        if (now - _dojoLayerProbeAt < 2000)
+        {
+            return;
+        }
+
+        _dojoLayerProbeAt = now;
         var phone = LoginPhoneDigits();
         if (phone.Length < 6 || phone == _dojoLayerLoadedPhone)
         {
@@ -29783,7 +34900,7 @@ public static partial class SeqChapterTestUi
     {
         if (_dojoRunActive || _floraHealActive || _banshanTestActive || _warpWaitActive
             || _wildExActive || _fullScriptActive || _brawlSignActive || _moneyFarmActive
-            || _crystalChallengeActive || _saveGoldActive)
+            || _crystalChallengeActive || _saveGoldActive || _coinExActive || _brownActive || _petSplitActive || _hangNavActive || _sellStoneActive)
         {
             _dojoHellStartError = "请先停其它脚本";
             Tip(_dojoHellStartError);
@@ -29807,7 +34924,7 @@ public static partial class SeqChapterTestUi
         ReadDojoHellFloorFromUi();
         SaveDojoLayerForLoginPhone(false);
         PrepareDojoRunCombat();
-        TryEnsureDojoHighestBattlePets();
+        TryEnsureDojoHighestBattlePets("噩梦百人");
         TrySendLocalAutoBattle("停止挂机");
         StopTaskNavigation(false);
         _dojoHellActive = true;
@@ -29831,12 +34948,13 @@ public static partial class SeqChapterTestUi
         _dojoHellPickSinceMs = 0;
         _dojoHellReturnTries = 0;
         _dojoHellExitTries = 0;
+        _dojoHellHealAfterExit = false;
 
         int floor;
         string floorName;
         int mapResId;
         TryGetCurrentMapInfo(out floor, out floorName, out mapResId);
-        DojoHellBeginFullRestart(floor, "开跑：法兰治疗→回城点6→进图对话");
+        DojoHellBeginFullRestart(floor, "开跑：打开挑战·百人");
 
         Tip("噩梦百人已启动（第" + GetDojoHellFloor() + "层）");
         WriteLog("dojo-hell start floor=" + floor + " name=" + floorName
@@ -29856,6 +34974,7 @@ public static partial class SeqChapterTestUi
         var stopFlora = _dojoHellPhase == HellWaitFlora && _floraHealActive;
         _dojoHellActive = false;
         _dojoHellPhase = HellIdle;
+        _dojoHellHealAfterExit = false;
         _dojoHellNote = string.IsNullOrEmpty(reason) ? "已停止" : reason;
         var hellOk = (_dojoHellNote ?? "").IndexOf("剩余次数为0", StringComparison.Ordinal) >= 0;
         SetControlResult(hellOk, "噩梦 " + _dojoHellNote);
@@ -29874,15 +34993,18 @@ public static partial class SeqChapterTestUi
 
     private static void DojoHellBeginReturn(string note)
     {
-        _dojoHellPhase = HellReturn;
+        _dojoHellPhase = HellTalkOpen;
         _dojoHellReturnTries = 0;
         _dojoHellReturnSinceMs = 0;
         _dojoHellLastNavMs = 0;
+        _dojoHellLastLookMs = 0;
         _dojoHellWarpWaitSinceMs = 0;
+        _dojoHellUiStep = 0;
+        _dojoHellUiStepMs = 0;
         _dojoHellOpenTalkPicked = false;
-        _dojoHellNote = note ?? "回城点6";
-        WriteLog("dojo-hell begin-return " + _dojoHellNote);
-        TryEnsureDojoHighestBattlePets();
+        _dojoHellNote = note ?? "打开挑战·百人";
+        WriteLog("dojo-hell begin-open " + _dojoHellNote);
+        TryEnsureDojoHighestBattlePets("噩梦百人");
     }
 
     private static void DojoHellBeginExit(string note)
@@ -29898,26 +35020,30 @@ public static partial class SeqChapterTestUi
 
     private static void DojoHellBeginLobby(string note)
     {
-        _dojoHellPhase = HellNavOpen;
+        _dojoHellPhase = HellTalkOpen;
         _dojoHellLastNavMs = 0;
         _dojoHellLastLookMs = 0;
+        _dojoHellWarpWaitSinceMs = 0;
+        _dojoHellUiStep = 0;
+        _dojoHellUiStepMs = 0;
         _dojoHellOpenTalkPicked = false;
         _dojoHellPickSinceMs = 0;
         _dojoHellBattleCount = 0;
-        _dojoHellNote = note ?? "下一轮，去(39,31)";
+        _dojoHellNote = note ?? "打开挑战·百人";
         WriteLog("dojo-hell next-round " + _dojoHellNote);
+        TryEnsureDojoHighestBattlePets("噩梦百人");
     }
 
-    /// <summary>一轮开始：场内先退出，否则直接法兰治疗，治完再回城点6走全流程。</summary>
+    /// <summary>一轮开始：人在道场里先退出，出来后直接打开挑战。不治疗。</summary>
     private static void DojoHellBeginFullRestart(int floor, string note)
     {
         if (floor == DojoBattleFloor)
         {
-            DojoHellBeginExit(note ?? "退出道场后治疗，再回城点6");
+            DojoHellBeginExit(note ?? "退出道场后再开挑战");
             return;
         }
 
-        DojoHellBeginFlora(note ?? "法兰治疗，再回城点6");
+        DojoHellBeginReturn(note ?? "打开挑战·百人");
     }
 
     private static void DojoHellBeginFlora(string note)
@@ -29955,7 +35081,7 @@ public static partial class SeqChapterTestUi
         remain = -1;
         try
         {
-            var panel = GetUiPanel("DoJoSecEditonPanel");
+            var panel = FindOpenDojoSecPanel();
             if (panel == null || !IsUnityObjectActive(panel))
             {
                 return false;
@@ -29984,7 +35110,7 @@ public static partial class SeqChapterTestUi
         fail = "";
         try
         {
-            var panel = GetUiPanel("DoJoSecEditonPanel");
+            var panel = FindOpenDojoSecPanel();
             if (panel == null || !IsUnityObjectActive(panel))
             {
                 fail = "wait";
@@ -29992,15 +35118,6 @@ public static partial class SeqChapterTestUi
             }
 
             var flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
-            var tab = panel.GetType().GetMethod("OnClickTab2", flags);
-            if (tab != null)
-            {
-                tab.Invoke(panel, new object[] { true });
-            }
-            else
-            {
-                SetMember(panel, "m_Grade", 2);
-            }
 
             if (GetMember(panel, "m_Info") == null)
             {
@@ -30075,28 +35192,18 @@ public static partial class SeqChapterTestUi
         return "第" + setFloor + "层";
     }
 
-    /// <summary>切噩梦页、选第 N 组、点开始挑战。Floor=组序号（第3层=3），不是 21-30。</summary>
-    private static bool TryDojoHellStartChallenge(int floor)
+    /// <summary>只选噩梦层，不点开始。Floor=组序号。</summary>
+    private static bool TrySelectDojoHellLevel(int floor)
     {
         try
         {
-            var panel = GetUiPanel("DoJoSecEditonPanel");
+            var panel = FindOpenDojoSecPanel();
             if (panel == null || !IsUnityObjectActive(panel))
             {
                 return false;
             }
 
             var flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
-            var tab = panel.GetType().GetMethod("OnClickTab2", flags);
-            if (tab != null)
-            {
-                tab.Invoke(panel, new object[] { true });
-            }
-            else
-            {
-                SetMember(panel, "m_Grade", 2);
-            }
-
             var pick = panel.GetType().GetMethod("OnClickLevelItem", flags);
             if (pick != null)
             {
@@ -30107,21 +35214,26 @@ public static partial class SeqChapterTestUi
                 SetMember(panel, "m_SelectLayerId", floor);
             }
 
-            var enter = panel.GetType().GetMethod("OnClickEnter", flags);
-            if (enter == null || enter.GetParameters().Length != 0)
-            {
-                return false;
-            }
-
-            enter.Invoke(panel, null);
-            WriteLog("dojo-hell OnClickEnter grade=2 floor=" + floor);
+            WriteLog("dojo-hell pick level floor=" + floor);
             return true;
         }
         catch (Exception ex)
         {
-            WriteLog("dojo-hell start challenge EX: " + RootMessage(ex));
+            WriteLog("dojo-hell pick level EX: " + RootMessage(ex));
             return false;
         }
+    }
+
+    /// <summary>百人面板打开后直接发「开始挑战」。困难 grade=2，普通 grade=1。</summary>
+    private static bool TryDojoHellStartChallenge(int floor)
+    {
+        if (!SendDojoSecStart(2, floor))
+        {
+            return false;
+        }
+
+        WriteLog("dojo-hell 开始挑战 grade=2 floor=" + floor);
+        return true;
     }
 
     private static void TickDojoHell()
@@ -30183,6 +35295,20 @@ public static partial class SeqChapterTestUi
             _dojoHellNote = "战斗中 第" + _dojoHellBattleCount + "场";
             RefreshScriptRunStatus();
             return;
+        }
+
+        if (_dojoHellPhase == HellReturn
+            || _dojoHellPhase == HellWaitReturn
+            || _dojoHellPhase == HellNavWarp
+            || _dojoHellPhase == HellWaitWarp
+            || _dojoHellPhase == HellNavOpen)
+        {
+            _dojoHellPhase = HellTalkOpen;
+            _dojoHellLastLookMs = 0;
+            _dojoHellWarpWaitSinceMs = 0;
+            _dojoHellUiStep = 0;
+            _dojoHellUiStepMs = 0;
+            _dojoHellNote = "打开挑战·百人";
         }
 
         switch (_dojoHellPhase)
@@ -30288,14 +35414,21 @@ public static partial class SeqChapterTestUi
 
                 _dojoHellPhase = HellWaitExit;
                 _dojoHellExitSinceMs = now;
-                _dojoHellNote = "已发退出道场，等1154";
+                _dojoHellNote = "已发退出道场，等离开9201";
                 break;
 
             case HellWaitExit:
                 TryConfirmMessageBoxPanel();
-                if (floor == DojoWarpTargetFloor)
+                if (!IsInsideDojoMap(floor, floorName))
                 {
-                    DojoHellBeginFlora("已退到1154，法兰治疗再回城点6");
+                    if (_dojoHellHealAfterExit)
+                    {
+                        _dojoHellHealAfterExit = false;
+                        DojoHellBeginFlora("已退出道场，去法兰治疗");
+                        break;
+                    }
+
+                    DojoHellBeginReturn("已退出道场，打开挑战·百人");
                     break;
                 }
 
@@ -30303,7 +35436,7 @@ public static partial class SeqChapterTestUi
                 {
                     if (_dojoHellExitTries >= 5)
                     {
-                        StopDojoHell("退出道场多次未到1154");
+                        StopDojoHell("退出道场多次仍在场内");
                         return;
                     }
 
@@ -30312,7 +35445,7 @@ public static partial class SeqChapterTestUi
                     break;
                 }
 
-                _dojoHellNote = "等退出到1154 现" + floor + " " + floorName;
+                _dojoHellNote = "等离开道场 现" + floor + " " + floorName;
                 break;
 
             case HellWaitFlora:
@@ -30324,7 +35457,7 @@ public static partial class SeqChapterTestUi
 
                 if (_floraHealLastOk)
                 {
-                    DojoHellBeginReturn("治疗完成，回城点6再进图");
+                    DojoHellBeginReturn("治疗完成，打开挑战·百人");
                     break;
                 }
 
@@ -30373,127 +35506,153 @@ public static partial class SeqChapterTestUi
                 break;
 
             case HellTalkOpen:
-                if (IsDojoEntryPanelOpen())
+                if (_dojoHellWarpWaitSinceMs <= 0)
                 {
-                    _dojoHellNpcPauseUntilMs = 0;
-                    _dojoHellPhase = HellPickFloor;
-                    _dojoHellPickSinceMs = now;
-                    _dojoHellNote = "面板已开，查噩梦次数";
+                    _dojoHellWarpWaitSinceMs = now;
+                }
+
+                if (now - _dojoHellWarpWaitSinceMs >= 20000)
+                {
+                    StopDojoHell("打开挑战·百人超时");
+                    return;
+                }
+
+                if (_dojoHellUiStep >= 1 && !IsUiPanelLikelyOpen("BOSSChallengePanel"))
+                {
+                    _dojoHellUiStep = 0;
+                    _dojoHellUiStepMs = 0;
+                }
+
+                if (_dojoHellUiStep <= 0)
+                {
+                    if (!TryEnsureDojoChallengePanel())
+                    {
+                        _dojoHellNote = "打开挑战失败，重试";
+                        break;
+                    }
+
+                    if (!IsUiPanelLikelyOpen("BOSSChallengePanel"))
+                    {
+                        _dojoHellNote = "等挑战界面";
+                        break;
+                    }
+
+                    _dojoHellUiStep = 1;
+                    _dojoHellUiStepMs = now;
+                    _dojoHellNote = "已打开挑战，1秒后切百人";
                     break;
                 }
 
-                if (IsDialoguePanelOpen())
+                if (_dojoHellUiStep == 1)
                 {
-                    _dojoHellNpcPauseUntilMs = 0;
-                    if (!_dojoHellOpenTalkPicked)
+                    if (now - _dojoHellUiStepMs < DojoUiPauseMs)
                     {
-                        if (TryPickFirstDialogueOption() || TryAutoPickDialogue())
-                        {
-                            _dojoHellOpenTalkPicked = true;
-                            _dojoHellNote = "已点对话，等面板";
-                        }
-                        else
-                        {
-                            _dojoHellNote = "对话中…";
-                        }
-                    }
-                    else
-                    {
-                        TryAutoPickDialogue();
-                        _dojoHellNote = "等面板打开…";
+                        var left = (DojoUiPauseMs - (now - _dojoHellUiStepMs) + 999) / 1000;
+                        _dojoHellNote = "已打开挑战，" + left + "秒后切百人";
+                        break;
                     }
 
+                    if (!TrySwitchDojoChallengeTab())
+                    {
+                        _dojoHellNote = "切百人页失败，重试";
+                        break;
+                    }
+
+                    _dojoHellUiStep = 2;
+                    _dojoHellUiStepMs = 0;
+                    _dojoHellNote = "已切百人，等面板";
                     break;
                 }
 
-                if (_dojoHellNpcPauseUntilMs > 0 && now < _dojoHellNpcPauseUntilMs)
+                if (!IsDojoEntryPanelOpen())
                 {
-                    var left = (_dojoHellNpcPauseUntilMs - now + 999) / 1000;
-                    _dojoHellNote = "NPC前等待 " + left + "s";
+                    _dojoHellNote = "等百人面板";
                     break;
                 }
 
-                _dojoHellNpcPauseUntilMs = 0;
-                if (_dojoHellLastLookMs == 0 || now - _dojoHellLastLookMs >= DojoLookRetryMs)
-                {
-                    var obj = FindNpcObjIndexByNameOrPos(
-                        DojoOpenNpcName, DojoOpenNpcName, DojoOpenNpcX, DojoOpenNpcY);
-                    if (obj >= 0 && FullScriptSendLookNpc(obj))
-                    {
-                        _dojoHellOpenTalkPicked = false;
-                        _dojoHellNote = "已点NPC「百人道场」";
-                    }
-                    else
-                    {
-                        _dojoHellNote = "未找到NPC「百人道场」";
-                    }
-
-                    _dojoHellLastLookMs = now;
-                }
-
+                _dojoHellUiStep = 3;
+                _dojoHellUiStepMs = 0;
+                _dojoHellPickSinceMs = 0;
+                _dojoHellPhase = HellPickFloor;
+                _dojoHellNote = "百人面板已开，发送进入";
                 break;
 
             case HellPickFloor:
                 if (!IsDojoEntryPanelOpen())
                 {
                     _dojoHellPhase = HellTalkOpen;
+                    _dojoHellUiStep = 0;
+                    _dojoHellUiStepMs = 0;
+                    _dojoHellWarpWaitSinceMs = 0;
                     _dojoHellOpenTalkPicked = false;
                     _dojoHellLastLookMs = 0;
-                    _dojoHellNote = "面板关了，重新对话";
+                    _dojoHellNote = "面板关了，重新打开挑战·百人";
                     break;
                 }
 
-                int remain;
-                if (!TryReadDojoHellRemain(out remain))
+                if (_dojoHellUiStep < 4)
                 {
-                    if (now - _dojoHellPickSinceMs >= 8000)
+                    int remain;
+                    if (!TryReadDojoHellRemain(out remain))
                     {
-                        StopDojoHell("读不到噩梦剩余次数");
-                        return;
-                    }
+                        if (_dojoHellPickSinceMs <= 0)
+                        {
+                            _dojoHellPickSinceMs = now;
+                        }
 
-                    _dojoHellNote = "读剩余次数…";
-                    _dojoHellDelayUntilMs = now + 400;
-                    break;
-                }
+                        if (now - _dojoHellPickSinceMs >= 8000)
+                        {
+                            StopDojoHell("读不到噩梦剩余次数");
+                            return;
+                        }
 
-                _dojoHellRemain = remain;
-                if (remain <= 0)
-                {
-                    StopDojoHell("噩梦剩余次数为0，停止");
-                    return;
-                }
-
-                ReadDojoHellFloorFromUi();
-                int useFloor;
-                string floorFail;
-                if (!TryResolveDojoHellChallengeFloor(out useFloor, out floorFail))
-                {
-                    if (floorFail == "wait")
-                    {
-                        _dojoHellNote = "等噩梦面板…";
+                        _dojoHellNote = "读剩余次数…";
                         _dojoHellDelayUntilMs = now + 400;
                         break;
                     }
 
-                    StopDojoHell(floorFail);
-                    return;
+                    _dojoHellRemain = remain;
+                    if (remain <= 0)
+                    {
+                        StopDojoHell("噩梦剩余次数为0，停止");
+                        return;
+                    }
+
+                    ReadDojoHellFloorFromUi();
+                    int useFloor;
+                    string floorFail;
+                    if (!TryResolveDojoHellChallengeFloor(out useFloor, out floorFail))
+                    {
+                        if (floorFail == "wait")
+                        {
+                            _dojoHellNote = "等噩梦面板…";
+                            _dojoHellDelayUntilMs = now + 400;
+                            break;
+                        }
+
+                        StopDojoHell(floorFail);
+                        return;
+                    }
+
+                    _dojoHellUseFloor = useFloor;
+                    TrySelectDojoHellLevel(useFloor);
+                    _dojoHellUiStep = 4;
+                    _dojoHellUiStepMs = now;
                 }
 
-                _dojoHellUseFloor = useFloor;
-                if (!TryDojoHellStartChallenge(useFloor))
+                if (!TryDojoHellStartChallenge(_dojoHellUseFloor))
                 {
-                    _dojoHellNote = "点开始挑战失败，重试";
-                    _dojoHellDelayUntilMs = now + 1500;
+                    _dojoHellNote = "发送进入失败，重试";
+                    _dojoHellDelayUntilMs = now + 1000;
                     break;
                 }
 
                 _dojoHellPhase = HellWaitMap;
                 _dojoHellLastEnterMs = now;
                 _dojoHellBattleCount = 0;
-                _dojoHellNote = "已挑战噩梦第" + useFloor + "层"
-                    + (useFloor != GetDojoHellFloor() ? ("（设定" + GetDojoHellFloor() + "）") : "")
-                    + "，剩" + remain + "次";
+                _dojoHellNote = "已挑战噩梦第" + _dojoHellUseFloor + "层"
+                    + (_dojoHellUseFloor != GetDojoHellFloor() ? ("（设定" + GetDojoHellFloor() + "）") : "")
+                    + "，剩" + _dojoHellRemain + "次";
                 break;
 
             case HellWaitMap:
@@ -30526,13 +35685,7 @@ public static partial class SeqChapterTestUi
             case HellNav:
                 if (!IsDojoHellMap(floor, floorName) && floor != DojoBattleFloor)
                 {
-                    if (floor == DojoWarpTargetFloor)
-                    {
-                        DojoHellBeginFullRestart(floor, "已到1154，从头治疗再回城点6");
-                        break;
-                    }
-
-                    DojoHellBeginReturn("离开道场，重头回城");
+                    DojoHellBeginFullRestart(floor, "已离开道场，打开挑战·百人");
                     break;
                 }
 
@@ -30635,8 +35788,24 @@ public static partial class SeqChapterTestUi
                 }
 
                 WriteLog("dojo-hell streak end battles=" + _dojoHellBattleCount
-                         + " floor=" + floor + " name=" + floorName);
-                DojoHellBeginFullRestart(floor, "十连结束，从头：治疗→回城点6→进图对话");
+                         + " floor=" + floor + " name=" + floorName
+                         + " set=" + GetDojoHellFloor());
+                if (GetDojoHellFloor() > 2)
+                {
+                    if (floor == DojoBattleFloor)
+                    {
+                        _dojoHellHealAfterExit = true;
+                        DojoHellBeginExit("十连结束，退出道场去治疗");
+                    }
+                    else
+                    {
+                        DojoHellBeginFlora("十连结束，法兰治疗");
+                    }
+
+                    break;
+                }
+
+                DojoHellBeginFullRestart(floor, "十连结束，打开挑战·百人");
 
                 break;
 
@@ -30648,63 +35817,221 @@ public static partial class SeqChapterTestUi
         RefreshScriptRunStatus();
     }
 
+    /// <summary>挑战页里已经打开的百人子面板。不 new 旧的独立面板。</summary>
+    private static object FindOpenDojoSecPanel()
+    {
+        var child = FindExistingUiByType("DoJoSecEditonChildPanel", "FindChildPanelByType");
+        if (child != null && IsUnityObjectActive(child))
+        {
+            return child;
+        }
+
+        var parent = FindExistingUiByType("BOSSChallengePanel", "FindUIPanelByType");
+        if (parent != null)
+        {
+            var held = GetMember(parent, "m_DoJoSecEditonPanel");
+            if (held != null && IsUnityObjectActive(held))
+            {
+                return held;
+            }
+        }
+
+        var old = FindExistingUiByType("DoJoSecEditonPanel", "FindUIPanelByType");
+        if (old != null && IsUnityObjectActive(old))
+        {
+            return old;
+        }
+
+        return null;
+    }
+
+    /// <summary>只打开挑战面板，不切页。</summary>
+    private static bool TryEnsureDojoChallengePanel()
+    {
+        try
+        {
+            var uid = GetCaptainUid();
+            try
+            {
+                if (!string.IsNullOrEmpty(uid))
+                {
+                    SetStaticMember("PlayerDataHolder", "SelectPlayerUid", uid);
+                }
+            }
+            catch
+            {
+                // ignore
+            }
+
+            if (IsUiPanelLikelyOpen("BOSSChallengePanel"))
+            {
+                return true;
+            }
+
+            if (!TryOpenUiPanelBare("BOSSChallengePanel"))
+            {
+                return false;
+            }
+
+            var panel = FindExistingUiByType("BOSSChallengePanel", "FindUIPanelByType")
+                        ?? GetUiPanel("BOSSChallengePanel");
+            if (panel != null && !string.IsNullOrEmpty(uid))
+            {
+                try
+                {
+                    SetMember(panel, "m_Uid", uid);
+                }
+                catch
+                {
+                    // ignore
+                }
+            }
+
+            WriteLog("dojo open challenge panel");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            WriteLog("dojo open panel EX: " + RootMessage(ex));
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// 切到挑战面板的百人页。必须把 m_Tog_Tab_6 拨开。
+    /// 只调 OnValueChangeTab6 会发出「百人道场」，但回包看到开关没开就不会打开子面板。
+    /// </summary>
+    private static bool TrySwitchDojoChallengeTab()
+    {
+        try
+        {
+            var panel = FindExistingUiByType("BOSSChallengePanel", "FindUIPanelByType")
+                        ?? GetUiPanel("BOSSChallengePanel");
+            if (panel == null)
+            {
+                return false;
+            }
+
+            var tog = GetMember(panel, "m_Tog_Tab_6");
+            if (tog == null)
+            {
+                WriteLog("dojo m_Tog_Tab_6 missing");
+                return false;
+            }
+
+            var on = false;
+            try
+            {
+                on = Convert.ToBoolean(GetProp(tog, "isOn") ?? GetProp(tog, "IsOn") ?? false);
+            }
+            catch
+            {
+                on = false;
+            }
+
+            if (on && FindOpenDojoSecPanel() != null)
+            {
+                return true;
+            }
+
+            SetMember(tog, "IsOn", true);
+            SetProp(tog, "IsOn", true);
+            WriteLog("dojo switch challenge tab6 isOn=" + on);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            WriteLog("dojo switch tab EX: " + RootMessage(ex));
+            return false;
+        }
+    }
+
     /// <summary>百人启动面板是否真正显示（非仅缓存实例）。</summary>
     private static bool IsDojoEntryPanelOpen()
     {
-        var sec = GetUiPanel("DoJoSecEditonPanel");
-        if (sec != null && IsUnityObjectActive(sec))
+        if (FindOpenDojoSecPanel() != null)
         {
             return true;
         }
 
-        var old = GetUiPanel("HunderdDoJoPanel");
+        var old = FindExistingUiByType("HunderdDoJoPanel", "FindUIPanelByType");
         return old != null && IsUnityObjectActive(old);
     }
 
-    /// <summary>只点面板上的进入/开始挑战；不发协议开面板或开始挑战。</summary>
+    /// <summary>百人面板已开后发普通「开始挑战」。层数用面板回包里的 Floor。</summary>
     private static bool TryDojoClickEnter()
     {
         try
         {
-            var panel = GetUiPanel("DoJoSecEditonPanel");
-            if (panel != null && IsUnityObjectActive(panel))
+            var panel = FindOpenDojoSecPanel();
+            if (panel == null || !IsUnityObjectActive(panel))
             {
-                var click = panel.GetType().GetMethod(
-                    "OnClickEnter",
-                    BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-                if (click != null && click.GetParameters().Length == 0)
-                {
-                    click.Invoke(panel, null);
-                    WriteLog("dojo-run DoJoSecEditonPanel.OnClickEnter");
-                    return true;
-                }
+                return false;
             }
 
-            var oldPanel = GetUiPanel("HunderdDoJoPanel");
-            if (oldPanel != null && IsUnityObjectActive(oldPanel))
+            var info = GetMember(panel, "m_Info");
+            if (info == null)
             {
-                var items = GetMember(oldPanel, "m_DoJoInfoItem") as Array;
-                if (items != null && items.Length > 0 && items.GetValue(0) != null)
-                {
-                    var item = items.GetValue(0);
-                    var enter = item.GetType().GetMethod(
-                        "OnClickEnter",
-                        BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-                    if (enter != null && enter.GetParameters().Length == 0)
-                    {
-                        enter.Invoke(item, null);
-                        WriteLog("dojo-run Com_DoJoItem[0].OnClickEnter");
-                        return true;
-                    }
-                }
+                return false;
             }
+
+            var floor = Convert.ToInt32(GetMember(info, "Floor") ?? 0);
+            if (!SendDojoSecStart(1, floor))
+            {
+                return false;
+            }
+
+            WriteLog("dojo-run 开始挑战 grade=1 floor=" + floor);
+            return true;
         }
         catch (Exception ex)
         {
             WriteLog("TryDojoClickEnter EX: " + RootMessage(ex));
+            return false;
         }
+    }
 
-        return false;
+    /// <summary>
+    /// 与百人面板进入按钮相同：SendHunderdDoJoSecEditonMsg("开始挑战", uid, grade, -1, -1, -1, floor)。
+    /// </summary>
+    private static bool SendDojoSecStart(int grade, int floor)
+    {
+        try
+        {
+            var panel = FindOpenDojoSecPanel();
+            var uid = Convert.ToString(GetMember(panel, "m_Uid") ?? "") ?? "";
+            if (string.IsNullOrEmpty(uid))
+            {
+                uid = GetCaptainUid();
+            }
+
+            if (string.IsNullOrEmpty(uid))
+            {
+                return false;
+            }
+
+            var mgr = GetManagerInstance("BountyOfferedManager");
+            if (mgr == null)
+            {
+                return false;
+            }
+
+            var send = mgr.GetType().GetMethod(
+                "SendHunderdDoJoSecEditonMsg",
+                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            if (send == null || send.GetParameters().Length < 7)
+            {
+                return false;
+            }
+
+            send.Invoke(mgr, new object[] { "开始挑战", uid, grade, -1, -1, -1, floor });
+            return true;
+        }
+        catch (Exception ex)
+        {
+            WriteLog("SendDojoSecStart EX: " + RootMessage(ex));
+            return false;
+        }
     }
 
     private static bool TryUseBagItemByKeyword(string uid, string keyword)
@@ -33704,13 +39031,16 @@ public static partial class SeqChapterTestUi
             // ignore
         }
 
-        SetText(
-            hintText,
-            "队列护航：可塞未接；完成一项后等 5 秒再下一项。\n"
+        var hint = "队列护航：可塞未接；完成一项后等 5 秒再下一项。\n"
             + "手动暂停不清铃；自动暂停约每2秒响铃。静止5秒恢复；本步骤连续20次失败自动暂停。\n"
-            + "魔物遗迹循环：战败直接停止；第三场胜利后到三层出口选第二项，然后停。\n"
-            + "战后队伍不足5人：自动暂停，组好后点「继续护航」。",
-            11);
+            + "魔物遗迹循环：战败直接停止；第三场胜利后到三层出口选第二项，点小窗确定，等传送出三层后再存改造图。\n";
+        if (EnableThanksLoop)
+        {
+            hint += "感恩循环：治疗之后跑进击的火鸡，难度分简单、困难、噩梦。\n";
+        }
+
+        hint += "战后队伍不足5人：自动暂停，组好后点「继续护航」。";
+        SetText(hintText, hint, 11);
 
         var y = -84f;
         var running = _escortActive;
@@ -33774,17 +39104,16 @@ public static partial class SeqChapterTestUi
 
         y -= 50f;
         var relicStageBtn = CreateUiChild(_bodyRoot, "RelicStageBtn", rtType);
-        SetAnchoredTop(RequireRect(relicStageBtn, "rsb"), 0f, y, 420f, 40f);
+        SetAnchoredTop(RequireRect(relicStageBtn, "rsb"), -110f, y, 200f, 40f);
         var relicStageImg = AddComp(relicStageBtn, "UnityEngine.UI.Image");
         SetColor(relicStageImg, 0.22f, 0.32f, 0.38f, 1f);
         var relicStageLab = CreateUiChild(relicStageBtn, "L", rtType);
         StretchFull(RequireRect(relicStageLab, "rsl"));
-        SetText(AddText(relicStageLab), "关卡：" + RelicStageLabel(), 14);
+        SetText(AddText(relicStageLab), "选关：" + RelicStageLabel(), 13);
         BindButton(relicStageBtn, relicStageImg, CycleRelicStage);
-        y -= 46f;
 
         var relicBtn = CreateUiChild(_bodyRoot, "RelicLoopBtn", rtType);
-        SetAnchoredTop(RequireRect(relicBtn, "rlb"), 0f, y, 420f, 40f);
+        SetAnchoredTop(RequireRect(relicBtn, "rlb"), 110f, y, 200f, 40f);
         var relicImg = AddComp(relicBtn, "UnityEngine.UI.Image");
         SetColor(
             relicImg,
@@ -33794,9 +39123,36 @@ public static partial class SeqChapterTestUi
             1f);
         var relicLab = CreateUiChild(relicBtn, "L", rtType);
         StretchFull(RequireRect(relicLab, "rll"));
-        SetText(AddText(relicLab), _relicNavPaused ? "继续遗迹" : (_relicActive ? "魔物遗迹（停）" : "魔物遗迹循环"), 14);
+        SetText(AddText(relicLab), _relicNavPaused ? "继续遗迹" : (_relicActive ? "遗迹（停）" : "魔物遗迹"), 13);
         BindButton(relicBtn, relicImg, ToggleRelicLoop);
-        y -= 48f;
+        y -= 46f;
+
+        if (EnableThanksLoop)
+        {
+        var thanksDiff = CreateUiChild(_bodyRoot, "ThanksDiff", rtType);
+        SetAnchoredTop(RequireRect(thanksDiff, "thd"), 0f, y, 168f, 40f);
+        var thanksDiffImg = AddComp(thanksDiff, "UnityEngine.UI.Image");
+        SetColor(thanksDiffImg, 0.42f, 0.28f, 0.16f, 1f);
+        var thanksDiffLab = CreateUiChild(thanksDiff, "L", rtType);
+        StretchFull(RequireRect(thanksDiffLab, "thdl"));
+        SetText(AddText(thanksDiffLab), "难度：" + ThanksDiffLabel(), 14);
+        BindButton(thanksDiff, thanksDiffImg, CycleThanksDifficulty);
+
+        var thanksBtn = CreateUiChild(_bodyRoot, "Thanks", rtType);
+        SetAnchoredTop(RequireRect(thanksBtn, "th"), 176f, y, 244f, 40f);
+        var thanksImg = AddComp(thanksBtn, "UnityEngine.UI.Image");
+        SetColor(
+            thanksImg,
+            _thanksActive ? 0.62f : 0.28f,
+            _thanksPaused ? 0.42f : (_thanksActive ? 0.32f : 0.28f),
+            0.16f,
+            1f);
+        var thanksLab = CreateUiChild(thanksBtn, "L", rtType);
+        StretchFull(RequireRect(thanksLab, "thl"));
+        SetText(AddText(thanksLab), _thanksPaused ? "继续感恩" : (_thanksActive ? "感恩（停）" : "感恩循环"), 14);
+        BindButton(thanksBtn, thanksImg, ToggleThanksLoop);
+        y -= 46f;
+        }
 
         if (_escortAlertRinging)
         {
@@ -34559,10 +39915,13 @@ public static partial class SeqChapterTestUi
             case RelicPhaseTalk3: return "三层对话";
             case RelicPhaseWaitBattle3: return "等第三场";
             case RelicPhaseBattle3: return "第三场战斗";
+            case RelicPhaseAfterBoss: return "Boss后换5线停留";
             case RelicPhaseWaitExit: return "等三层出口";
             case RelicPhaseWalkExit: return "走向出口 NPC";
             case RelicPhaseTalkExit: return "出口选第二项";
+            case RelicPhaseExitOk: return "领奖确定后等传送";
             case RelicPhaseBank: return "存改造图";
+            case RelicPhaseLoopGap: return "下一轮前停留";
             case RelicPhasePrep: return "检查队伍货币";
             case RelicPhaseHeal: return "法兰治疗";
             case RelicPhaseMp: return "吃锅子补魔";
@@ -34612,6 +39971,12 @@ public static partial class SeqChapterTestUi
         _relicPhaseAtMs = NowMs();
         _relicLastActionMs = 0;
         _relicNote = note ?? "";
+        if (phase == RelicPhaseWaitMap2)
+        {
+            _relicFloor2LineHeld = false;
+            _relicFloor2LineUntilMs = 0;
+        }
+
         if (phase == RelicPhaseWalk2 || phase == RelicPhaseWalk3
             || phase == RelicPhaseWaitMap2 || phase == RelicPhaseWaitMap3)
         {
@@ -34639,6 +40004,13 @@ public static partial class SeqChapterTestUi
             _relicTalkAttempts = 0;
         }
 
+        if (phase == RelicPhaseExitOk)
+        {
+            _relicExitConfirmed = false;
+            _relicExitConfirmAtMs = 0;
+            _relicExitWarpAtMs = 0;
+        }
+
         if (phase == RelicPhaseWaitLogin)
         {
             _relicLoginLineSent = false;
@@ -34649,6 +40021,11 @@ public static partial class SeqChapterTestUi
 
     /// <summary>队伍里每个角色把等级最高的宠物设为出战。已经是最高级则不发包。</summary>
     private static void TryEnsureRelicHighestBattlePet()
+    {
+        TryEnsureHighestBattlePet("魔物遗迹");
+    }
+
+    private static void TryEnsureHighestBattlePet(string tag)
     {
         try
         {
@@ -34689,7 +40066,7 @@ public static partial class SeqChapterTestUi
 
             if (changed.Count > 0)
             {
-                Tip("魔物遗迹：出战 " + string.Join("、", changed.ToArray()));
+                Tip(tag + "：出战 " + string.Join("、", changed.ToArray()));
             }
         }
         catch (Exception ex)
@@ -34741,6 +40118,11 @@ public static partial class SeqChapterTestUi
 
     private static void StartRelicLoop()
     {
+        if (_chongyangActive)
+        {
+            StopChongyang("已切换到魔物遗迹");
+        }
+
         if (IsInBattleNow())
         {
             Tip("魔物遗迹：战斗中不能启动");
@@ -34765,7 +40147,7 @@ public static partial class SeqChapterTestUi
             return;
         }
 
-        if (_floraHealActive || _dojoRunActive || _dojoHellActive || _fullScriptActive)
+        if (_floraHealActive || _dojoRunActive || _dojoHellActive || _fullScriptActive || _brownActive || _petSplitActive || _hangNavActive || _sellStoneActive)
         {
             Tip("魔物遗迹：请先停掉治疗、百人或全套脚本");
             return;
@@ -34803,14 +40185,39 @@ public static partial class SeqChapterTestUi
             RefreshTabButtonLabels();
         }
 
+        ApplyRelicSkipAnimDelays();
         _relicActive = true;
         _relicPrevInBattle = false;
         _relicInfoWasReady = false;
         _relicRound = 0;
+        _relicAfterBossUntilMs = 0;
+        _relicAfterBossLineSent = false;
         BeginRelicRound();
         WriteLog("relic start stage=" + RelicStageLabel() + " id=" + RelicStageId());
-        Tip("魔物遗迹已开启：" + RelicStageLabel() + "，AI战斗+AI魔物");
+        Tip("魔物遗迹已开启：" + RelicStageLabel() + "，跳过战斗首回合0、每回合0");
         TryRebuildEscortTab();
+    }
+
+    /// <summary>一轮结束到下一轮，停 1 秒。</summary>
+    private static int RollLoopGapMs()
+    {
+        return 1000;
+    }
+
+    private static string FormatLoopGap(int ms)
+    {
+        if (ms < 0)
+        {
+            ms = 0;
+        }
+
+        var sec = (ms + 999) / 1000;
+        if (sec >= 60)
+        {
+            return (sec / 60) + "分" + (sec % 60) + "秒";
+        }
+
+        return sec + "秒";
     }
 
     private static void BeginRelicRound()
@@ -34818,7 +40225,26 @@ public static partial class SeqChapterTestUi
         _relicRound++;
         _relicMpDone = false;
         _relicMpStep = 0;
+        _relicMpPickId = 0;
         RelicEnter(RelicPhasePrep, "第" + _relicRound + "轮");
+    }
+
+    private static void TickRelicLoopGap(long now)
+    {
+        if (IsInBattleNow())
+        {
+            _relicNote = "战斗中，停留结束后再开下一轮";
+            return;
+        }
+
+        if (now < _relicLoopGapUntilMs)
+        {
+            var left = (int)(_relicLoopGapUntilMs - now);
+            _relicNote = "下一轮前停留 剩" + FormatLoopGap(left);
+            return;
+        }
+
+        BeginRelicRound();
     }
 
     private static bool TryRelicTeamGold(out string why)
@@ -35036,7 +40462,9 @@ public static partial class SeqChapterTestUi
             }
             else if (_relicPhase == RelicPhaseBattle3 || _relicPhase == RelicPhaseWaitBattle3)
             {
-                RelicEnter(RelicPhaseWaitExit, "第三场结束，等传到三层出口");
+                _relicAfterBossUntilMs = 0;
+                _relicAfterBossLineSent = false;
+                RelicEnter(RelicPhaseAfterBoss, "打完Boss，换5线");
             }
 
             return;
@@ -35109,6 +40537,9 @@ public static partial class SeqChapterTestUi
             case RelicPhaseTalk3:
                 TickRelicTalk(now, RelicPhaseWaitBattle3, "三层已选第一项，等进战");
                 break;
+            case RelicPhaseAfterBoss:
+                TickRelicAfterBoss(now);
+                break;
             case RelicPhaseWaitExit:
                 TickRelicWaitExit(now);
                 break;
@@ -35118,8 +40549,14 @@ public static partial class SeqChapterTestUi
             case RelicPhaseTalkExit:
                 TickRelicTalkExit(now);
                 break;
+            case RelicPhaseExitOk:
+                TickRelicExitOk(now);
+                break;
             case RelicPhaseBank:
                 TickRelicBank(now);
+                break;
+            case RelicPhaseLoopGap:
+                TickRelicLoopGap(now);
                 break;
             case RelicPhasePrep:
                 TickRelicPrep(now);
@@ -35249,11 +40686,27 @@ public static partial class SeqChapterTestUi
         _relicNote = "回登入点未发出";
     }
 
+    private static string RelicMpOwnerName()
+    {
+        if (_halloweenActive)
+        {
+            return "万圣活动";
+        }
+
+        if (_thanksActive)
+        {
+            return "感恩循环";
+        }
+
+        return _chongyangActive ? "重阳活动" : "魔物遗迹";
+    }
+
     private static void FailRelicMp(string reason)
     {
         try
         {
             TryDismissItemBankAfterStore(GetMainPlayerUidSafe());
+            TryDismissHpMpAddPanel();
         }
         catch
         {
@@ -35261,10 +40714,28 @@ public static partial class SeqChapterTestUi
         }
 
         WriteLog("relic mp fail " + reason);
+        if (_halloweenActive)
+        {
+            StopHalloween("补魔失败：" + reason);
+            return;
+        }
+
+        if (_thanksActive)
+        {
+            StopThanks("补魔失败：" + reason);
+            return;
+        }
+
+        if (_chongyangActive)
+        {
+            StopChongyang("补魔失败：" + reason);
+            return;
+        }
+
         StopRelicLoop("补魔失败：" + reason);
     }
 
-    /// <summary>治疗之后吃锅子补魔。步骤对齐护航战斗：背包够就直接用，不够从超银取 15211。</summary>
+    /// <summary>治疗之后补魔。与护航战斗吃锅子相同：先 15210，不够再 15211。</summary>
     private static void TickRelicMp(long now)
     {
         var uid = GetMainPlayerUidSafe();
@@ -35284,7 +40755,8 @@ public static partial class SeqChapterTestUi
             return;
         }
 
-        var name = EscortBattleItemNameFor(RelicMpItemId);
+        var itemId = _relicMpPickId > 0 ? _relicMpPickId : EscortBattleMpRiceId;
+        var name = EscortBattleItemNameFor(itemId);
         if (_relicMpStep == 1)
         {
             if (now - _relicMpWaitMs < 400)
@@ -35292,12 +40764,24 @@ public static partial class SeqChapterTestUi
                 return;
             }
 
-            var bag = CountBagItemById(uid, RelicMpItemId);
+            if (_relicMpPickId <= 0)
+            {
+                var riceBag = CountBagItemById(uid, EscortBattleMpRiceId);
+                if (riceBag >= RelicMpUseNum)
+                {
+                    _relicMpPickId = EscortBattleMpRiceId;
+                    WriteLog("relic mp use 15210 bag=" + riceBag);
+                }
+            }
+
+            itemId = _relicMpPickId > 0 ? _relicMpPickId : EscortBattleMpRiceId;
+            name = EscortBattleItemNameFor(itemId);
+            var bag = CountBagItemById(uid, itemId);
             if (bag >= RelicMpUseNum)
             {
                 _relicMpStep = 5;
                 _relicMpWaitMs = now;
-                _relicNote = "背包已有" + bag + "，准备吃锅子";
+                _relicNote = "背包已有" + bag + "，准备使用" + name;
                 return;
             }
 
@@ -35306,7 +40790,7 @@ public static partial class SeqChapterTestUi
             TrySwitchChildWareHouseToAccountTab(uid);
             _relicMpStep = 2;
             _relicMpWaitMs = now;
-            _relicNote = "背包" + bag + "＜" + RelicMpUseNum + "，开超银取锅子";
+            _relicNote = "背包" + bag + "＜" + RelicMpUseNum + "，开超银取" + name;
             return;
         }
 
@@ -35324,7 +40808,7 @@ public static partial class SeqChapterTestUi
                 var child = FindExistingUiByType("ChildWareHousePanel", "FindChildPanelByType");
                 if (child == null)
                 {
-                    if (now - _relicMpWhOpenMs >= EscortBattleWhOpenGapMs)
+                    if (now - _relicMpWhOpenMs >= 1000)
                     {
                         _relicMpWhOpenMs = now;
                         TryOpenAccountItemWarehouseUi(uid);
@@ -35346,28 +40830,45 @@ public static partial class SeqChapterTestUi
                 return;
             }
 
-            var bankIndex = -1;
-            var pile = 0;
-            for (var i = 0; i < update.Count; i++)
+            if (_relicMpPickId <= 0)
             {
-                var row = update[i];
-                if (row == null)
+                int potIndex;
+                int potPile;
+                int riceIndex;
+                int ricePile;
+                FindEscortBankPile(update, EscortBattleMpPotId, out potIndex, out potPile);
+                FindEscortBankPile(update, EscortBattleMpRiceId, out riceIndex, out ricePile);
+                var potBag = CountBagItemById(uid, EscortBattleMpPotId);
+                var riceBag = CountBagItemById(uid, EscortBattleMpRiceId);
+                var potNeed = RelicMpUseNum - potBag;
+                var riceNeed = RelicMpUseNum - riceBag;
+                if (riceNeed < 1 || (riceIndex >= 0 && ricePile >= riceNeed))
                 {
-                    continue;
+                    _relicMpPickId = EscortBattleMpRiceId;
+                    WriteLog("relic mp use 15210 bag=" + riceBag + " bank=" + ricePile);
                 }
-
-                var itemId = Convert.ToInt32(GetMember(row, "Itemid") ?? GetProp(row, "Itemid") ?? 0);
-                if (itemId != RelicMpItemId)
+                else if (potNeed < 1 || (potIndex >= 0 && potPile >= potNeed))
                 {
-                    continue;
+                    _relicMpPickId = EscortBattleMpPotId;
+                    WriteLog("relic mp 15210 short bag=" + riceBag + " bank=" + ricePile
+                             + ", use 15211 bag=" + potBag + " bank=" + potPile);
                 }
-
-                bankIndex = Convert.ToInt32(GetMember(row, "Index") ?? GetProp(row, "Index") ?? -1);
-                pile = Convert.ToInt32(GetMember(row, "Pile") ?? GetProp(row, "Pile") ?? 0);
-                break;
+                else
+                {
+                    FailRelicMp("超银饭团(" + EscortBattleMpRiceId + ")不足，仓" + ricePile
+                                + " 包" + riceBag + "；锅子(" + EscortBattleMpPotId + ")仓"
+                                + potPile + " 包" + potBag + " 需" + RelicMpUseNum);
+                    return;
+                }
             }
 
-            var bagNow = CountBagItemById(uid, RelicMpItemId);
+            itemId = _relicMpPickId;
+            name = EscortBattleItemNameFor(itemId);
+            var bankIndex = -1;
+            var pile = 0;
+            FindEscortBankPile(update, itemId, out bankIndex, out pile);
+
+            var bagNow = CountBagItemById(uid, itemId);
             var need = RelicMpUseNum - bagNow;
             if (need < 1)
             {
@@ -35379,7 +40880,7 @@ public static partial class SeqChapterTestUi
 
             if (bankIndex < 0 || pile < need)
             {
-                FailRelicMp("超银" + name + "(" + RelicMpItemId + ")不足，仓" + pile + " 包" + bagNow + " 需" + RelicMpUseNum);
+                FailRelicMp("超银" + name + "(" + itemId + ")不足，仓" + pile + " 包" + bagNow + " 需" + RelicMpUseNum);
                 return;
             }
 
@@ -35398,13 +40899,13 @@ public static partial class SeqChapterTestUi
 
         if (_relicMpStep == 3)
         {
-            var bagNow = CountBagItemById(uid, RelicMpItemId);
+            var bagNow = CountBagItemById(uid, itemId);
             if (bagNow >= RelicMpUseNum)
             {
                 TryDismissItemBankAfterStore(uid);
                 _relicMpStep = 5;
                 _relicMpWaitMs = now;
-                _relicNote = "入包成功 " + bagNow + "，准备吃锅子";
+                _relicNote = "入包成功 " + bagNow + "，准备使用" + name;
                 return;
             }
 
@@ -35425,14 +40926,14 @@ public static partial class SeqChapterTestUi
                 return;
             }
 
-            var bagNow = CountBagItemById(uid, RelicMpItemId);
+            var bagNow = CountBagItemById(uid, itemId);
             if (bagNow < RelicMpUseNum)
             {
                 FailRelicMp("使用前背包不足 " + bagNow + "/" + RelicMpUseNum);
                 return;
             }
 
-            if (!TrySendUsePoolItem(uid, "使用魔池道具", RelicMpItemId, RelicMpUseNum))
+            if (!TrySendUsePoolItem(uid, "使用魔池道具", itemId, RelicMpUseNum))
             {
                 FailRelicMp("使用魔池道具发包失败");
                 return;
@@ -35440,8 +40941,9 @@ public static partial class SeqChapterTestUi
 
             _relicMpStep = 6;
             _relicMpWaitMs = now;
-            _relicNote = "已吃锅子 " + name + "×" + RelicMpUseNum;
-            Tip("魔物遗迹：吃锅子 " + name + "×" + RelicMpUseNum);
+            _hpMpPanelCloseAtMs = 0;
+            _relicNote = "已使用 " + name + "×" + RelicMpUseNum;
+            Tip(RelicMpOwnerName() + "：补魔 " + name + "×" + RelicMpUseNum);
             return;
         }
 
@@ -35452,12 +40954,64 @@ public static partial class SeqChapterTestUi
                 return;
             }
 
+            if (_hpMpPanelCloseAtMs == 0)
+            {
+                TryDismissHpMpAddPanel();
+                _hpMpPanelCloseAtMs = now;
+                _relicNote = "补完，关储备";
+                if (_halloweenActive)
+                {
+                    _halloweenNote = "补完，关储备";
+                }
+
+                if (_chongyangActive)
+                {
+                    _chongyangNote = "补完，关储备";
+                }
+
+                return;
+            }
+
+            if (now - _hpMpPanelCloseAtMs < 800)
+            {
+                return;
+            }
+
             TryDismissItemBankAfterStore(uid);
+            TryDismissHpMpAddPanel();
             var mp = ReadMpPond(uid);
             WriteLog("relic mp ok pond=" + mp);
-            Tip("魔物遗迹：补魔成功");
+            Tip(RelicMpOwnerName() + "：补魔成功");
             _relicMpDone = true;
             _relicMpStep = 0;
+            _relicMpPickId = 0;
+            if (_halloweenActive)
+            {
+                _halloweenPhase = HalloweenPhasePet;
+                _halloweenPetChecked = false;
+                _halloweenNote = "补魔完成，检查宠物";
+                _halloweenWaitMs = 0;
+                return;
+            }
+
+            if (_thanksActive)
+            {
+                _thanksPhase = ThanksPhasePet;
+                _thanksPetChecked = false;
+                _thanksNote = "补魔完成，检查宠物";
+                _thanksWaitMs = 0;
+                return;
+            }
+
+            if (_chongyangActive)
+            {
+                _chongyangPhase = ChongyangPhasePet;
+                _chongyangPetChecked = false;
+                _chongyangNote = "补魔完成，检查宠物";
+                _chongyangWaitMs = 0;
+                return;
+            }
+
             RelicEnter(RelicPhaseHeal, "补魔完成，回登入点");
         }
     }
@@ -35660,7 +41214,7 @@ public static partial class SeqChapterTestUi
         int remain;
         var ready = TryReadCrystalChallengeInfo(out info, out dung, out remain) && dung == RelicDungeonId;
         var waited = now - _relicPhaseAtMs;
-        if (ready && waited >= 2000)
+        if (ready && waited >= 1000)
         {
             var uid = GetCaptainUid();
             if (!TrySendRelicChallenge(uid))
@@ -35710,7 +41264,38 @@ public static partial class SeqChapterTestUi
                 // ignore
             }
 
-            if (expectFloor == RelicMap2 || expectFloor == RelicMap3)
+            if (expectFloor == RelicMap2)
+            {
+                if (!_relicFloor2LineHeld)
+                {
+                    bool sent;
+                    TryRelicSwitchToFifthLine(out sent);
+                    _relicFloor2LineHeld = true;
+                    if (sent)
+                    {
+                        _relicFloor2LineUntilMs = now + 1000;
+                        _relicNote = "二层换线，等1秒再寻路";
+                        WriteLog("relic map2 line wait 1s");
+                        Tip("魔物遗迹：二层换线，1秒后再寻路");
+                        return;
+                    }
+                }
+                else if (now < _relicFloor2LineUntilMs)
+                {
+                    try
+                    {
+                        StopTaskNavigation(false);
+                    }
+                    catch
+                    {
+                        // ignore
+                    }
+
+                    _relicNote = "二层换线，等1秒再寻路";
+                    return;
+                }
+            }
+            else if (expectFloor == RelicMap3)
             {
                 TryRelicSwitchToFifthLine();
             }
@@ -35792,47 +41377,47 @@ public static partial class SeqChapterTestUi
         }
     }
 
-    /// <summary>线路列表按 LineId 排序后第 5 条是「五线」。失败、已在该线、名单不够都不打断脚本。</summary>
-    private static void TryRelicSwitchToFifthLine()
+    /// <summary>线路按 LineId 排序后第 5 条。已在该线返回 true。失败、名单不够返回 false，不打断脚本。</summary>
+    private static bool TryRelicSwitchToFifthLine()
     {
+        bool sent;
+        return TryRelicSwitchToFifthLine(out sent);
+    }
+
+    /// <summary>sent 为真表示这次发出了换线。已经在 5 线上时 sent 为假。</summary>
+    private static bool TryRelicSwitchToFifthLine(out bool sent)
+    {
+        return TrySwitchFifthLine("魔物遗迹：换到5线", "relic line5", out sent);
+    }
+
+    /// <summary>线路按 LineId 排序后第 5 条。已在该线时 sent 为假并返回 true。失败不打断调用方。</summary>
+    private static bool TrySwitchFifthLine(string tip, string logTag, out bool sent)
+    {
+        sent = false;
+        int target;
+        int current;
+        if (!TryRelicFifthLineId(out target, out current))
+        {
+            return false;
+        }
+
+        if (target == current)
+        {
+            return true;
+        }
+
         try
         {
             var role = GetManagerInstance("RoleManager");
-            var info = role == null ? null : (GetProp(role, "OnLineInfo") ?? GetMember(role, "OnLineInfo"));
-            if (info == null)
-            {
-                return;
-            }
-
-            var cur = Convert.ToInt32(GetProp(info, "LineId") ?? GetMember(info, "LineId") ?? -1);
-            var linesObj = GetProp(info, "LineInfos") ?? GetMember(info, "LineInfos");
-            var list = linesObj as System.Collections.IList;
-            if (list == null || list.Count < 5)
-            {
-                return;
-            }
-
-            var line = list[4];
-            if (line == null)
-            {
-                return;
-            }
-
-            var id = Convert.ToInt32(GetProp(line, "LineId") ?? GetMember(line, "LineId") ?? -1);
-            if (id <= 0 || id == cur)
-            {
-                return;
-            }
-
             var uid = Convert.ToString(GetStaticMember("PlayerDataHolder", "MainPlayerUid") ?? "");
             if (string.IsNullOrEmpty(uid))
             {
                 uid = GetCaptainUid();
             }
 
-            if (string.IsNullOrEmpty(uid))
+            if (role == null || string.IsNullOrEmpty(uid))
             {
-                return;
+                return false;
             }
 
             var send = role.GetType().GetMethod(
@@ -35843,16 +41428,78 @@ public static partial class SeqChapterTestUi
                 null);
             if (send == null)
             {
-                return;
+                return false;
             }
 
-            send.Invoke(role, new object[] { uid, id });
-            WriteLog("relic line5 id=" + id + " from=" + cur);
-            Tip("魔物遗迹：尝试换到五线");
+            send.Invoke(role, new object[] { uid, target });
+            sent = true;
+            WriteLog(logTag + " id=" + target + " from=" + current);
+            Tip(tip);
+            return true;
         }
         catch (Exception ex)
         {
-            WriteLog("relic line5 skip " + RootMessage(ex));
+            WriteLog(logTag + " skip " + RootMessage(ex));
+            return false;
+        }
+    }
+
+    private static bool IsRelicOnFifthLine()
+    {
+        int target;
+        int current;
+        return TryRelicFifthLineId(out target, out current) && target == current;
+    }
+
+    private static bool TryRelicFifthLineId(out int target, out int current)
+    {
+        target = -1;
+        current = -1;
+        try
+        {
+            var role = GetManagerInstance("RoleManager");
+            var info = role == null ? null : (GetProp(role, "OnLineInfo") ?? GetMember(role, "OnLineInfo"));
+            if (info == null)
+            {
+                return false;
+            }
+
+            current = Convert.ToInt32(GetProp(info, "LineId") ?? GetMember(info, "LineId") ?? -1);
+            var linesObj = GetProp(info, "LineInfos") ?? GetMember(info, "LineInfos");
+            var list = linesObj as System.Collections.IList;
+            if (list == null)
+            {
+                return false;
+            }
+
+            var ids = new List<int>();
+            foreach (var line in list)
+            {
+                if (line == null)
+                {
+                    continue;
+                }
+
+                var id = Convert.ToInt32(GetProp(line, "LineId") ?? GetMember(line, "LineId") ?? -1);
+                if (id > 0)
+                {
+                    ids.Add(id);
+                }
+            }
+
+            ids.Sort();
+            if (ids.Count < RelicAfterBossLineNo)
+            {
+                return false;
+            }
+
+            target = ids[RelicAfterBossLineNo - 1];
+            return target > 0;
+        }
+        catch (Exception ex)
+        {
+            WriteLog("relic line5 read EX " + RootMessage(ex));
+            return false;
         }
     }
 
@@ -36944,6 +42591,95 @@ public static partial class SeqChapterTestUi
         }
     }
 
+    /// <summary>启动时写入跳过战斗的首回合 0、每回合 0。没开跳过动画时一并打开。</summary>
+    private static void ApplyRelicSkipAnimDelays()
+    {
+        _skipAnimFirstDelayStr = "0";
+        _skipAnimEveryDelayStr = "0";
+        _skipAnimFirstRoundExtraSec = 0f;
+        _skipAnimEveryRoundExtraSec = 0f;
+        TrySetSkipAnimDelayInput(_skipAnimFirstDelayInput, "0");
+        TrySetSkipAnimDelayInput(_skipAnimEveryDelayInput, "0");
+        if (!_skipBattleAnim)
+        {
+            _skipBattleAnim = true;
+            _skipBattleAnimFlushLogged = false;
+            _skipBattleAnimCmdSinceMs = 0;
+            _skipBattleAnimManualDone = false;
+            Tip("跳过动画已开启");
+            WriteLog("relic skip-anim on");
+        }
+
+        WriteLog("relic skip-anim delay first=0 every=0");
+    }
+
+    private static void TrySetSkipAnimDelayInput(object input, string value)
+    {
+        if (input == null || IsUnityNull(input))
+        {
+            return;
+        }
+
+        try
+        {
+            SetProp(input, "text", value ?? "");
+        }
+        catch
+        {
+            // ignore
+        }
+    }
+
+    /// <summary>第三场结束后换 5 线，确认到线或等满 1 秒后，再停 1 秒。</summary>
+    private static void TickRelicAfterBoss(long now)
+    {
+        if (_relicAfterBossUntilMs <= 0)
+        {
+            if (IsRelicOnFifthLine())
+            {
+                ArmRelicAfterBossStay(now);
+            }
+            else if (now - _relicPhaseAtMs >= RelicAfterBossLineWaitMs)
+            {
+                WriteLog("relic line5 not confirmed");
+                Tip("魔物遗迹：没确认到5线，仍停留后再走");
+                ArmRelicAfterBossStay(now);
+            }
+            else if (!_relicAfterBossLineSent
+                     && (_relicLastActionMs <= 0 || now - _relicLastActionMs >= 1000))
+            {
+                if (TryRelicSwitchToFifthLine())
+                {
+                    _relicAfterBossLineSent = true;
+                }
+
+                _relicLastActionMs = now;
+                _relicNote = "打完Boss，换5线";
+            }
+
+            return;
+        }
+
+        if (now < _relicAfterBossUntilMs)
+        {
+            var left = (_relicAfterBossUntilMs - now + 999) / 1000;
+            _relicNote = "5线停留 剩" + left + "秒";
+            return;
+        }
+
+        RelicEnter(RelicPhaseWaitExit, "停留结束，等传到三层出口");
+    }
+
+    private static void ArmRelicAfterBossStay(long now)
+    {
+        var stay = RelicAfterBossStayMinMs + _rng.Next(RelicAfterBossStaySpanMs);
+        _relicAfterBossUntilMs = now + stay;
+        var sec = stay / 1000;
+        _relicNote = "5线停留" + sec + "秒";
+        WriteLog("relic after-boss stay sec=" + sec);
+        Tip("魔物遗迹：5线停留" + sec + "秒");
+    }
+
     /// <summary>第三场胜利后同图传送。落到 592,22 正负 1 格再走向出口 NPC。</summary>
     private static void TickRelicWaitExit(long now)
     {
@@ -37023,7 +42759,7 @@ public static partial class SeqChapterTestUi
 
         if (IsDialoguePanelOpen() && TryPickFirstDialogueOption(1, false))
         {
-            BeginRelicBlueprintBank();
+            RelicEnter(RelicPhaseExitOk, "等领奖确定");
             return;
         }
 
@@ -37060,6 +42796,74 @@ public static partial class SeqChapterTestUi
         }
 
         RetryRelicExitApproach("对话没开");
+    }
+
+    private static void TickRelicExitOk(long now)
+    {
+        if (!_relicExitConfirmed)
+        {
+            if (now - _relicPhaseAtMs < 300)
+            {
+                _relicNote = "等领奖小窗";
+                return;
+            }
+
+            if (TryConfirmMessageBoxPanel() || TryClickWindowsMessageOkOnly())
+            {
+                _relicExitConfirmed = true;
+                _relicExitConfirmAtMs = now;
+                _relicExitWarpAtMs = 0;
+                AbortEscortTaskPathFully("relic-exit-confirm");
+                WriteLog("relic exit confirm");
+                Tip("魔物遗迹：已点领奖确定，等传送");
+                _relicNote = "已点确定，等传送出三层";
+                return;
+            }
+
+            if (now - _relicPhaseAtMs < RelicExitOkWaitMs)
+            {
+                _relicNote = "等领奖小窗";
+                return;
+            }
+
+            StopRelicLoop("领奖确定没点到");
+            return;
+        }
+
+        AbortEscortTaskPathFully("relic-exit-warp");
+        int floor;
+        string floorName;
+        int mapResId;
+        var onFloor3 = !TryGetCurrentMapInfo(out floor, out floorName, out mapResId)
+                       || floor <= 0
+                       || floor == RelicMap3;
+        if (onFloor3)
+        {
+            if (now - _relicExitConfirmAtMs < RelicExitWarpWaitMs)
+            {
+                _relicNote = "已点确定，等传送出三层";
+                return;
+            }
+
+            StopRelicLoop("领奖后没有传送出来");
+            return;
+        }
+
+        if (_relicExitWarpAtMs <= 0)
+        {
+            _relicExitWarpAtMs = now;
+            WriteLog("relic exit warped floor=" + floor + " " + floorName);
+            _relicNote = "已传出三层，等落地";
+            return;
+        }
+
+        if (now - _relicExitWarpAtMs < RelicExitLandMs)
+        {
+            _relicNote = "已传出三层，等落地";
+            return;
+        }
+
+        BeginRelicBlueprintBank();
     }
 
     private static void BeginRelicBlueprintBank()
@@ -37155,7 +42959,13 @@ public static partial class SeqChapterTestUi
             CloseRelicAccountBankUi();
             Tip("魔物遗迹：第" + _relicRound + "轮改造图已存入账号银行");
             WriteLog("relic round done " + _relicRound);
-            BeginRelicRound();
+            var gap = RollLoopGapMs();
+            _relicLoopGapUntilMs = now + gap;
+            AbortEscortTaskPathFully("relic-loop-gap");
+            var gapText = FormatLoopGap(gap);
+            RelicEnter(RelicPhaseLoopGap, "第" + _relicRound + "轮结束，停留" + gapText);
+            Tip("魔物遗迹：下一轮前停留" + gapText);
+            WriteLog("relic loop gap ms=" + gap);
             return;
         }
 
@@ -38112,6 +43922,84 @@ public static partial class SeqChapterTestUi
         }
     }
 
+    /// <summary>中控一键护航：在线角色若是合击，改为随机（置上 0x4000）。已是随机则不发包。</summary>
+    private static void EnsureOnlineAttackModeRandom()
+    {
+        const int BattleRandomFlag = 0x4000;
+        try
+        {
+            var uids = CollectTeamOrMultiUids();
+            if (uids == null || uids.Count == 0)
+            {
+                return;
+            }
+
+            var roleMgr = GetManagerInstance("RoleManager");
+            var send = roleMgr?.GetType().GetMethod(
+                "SendConfig",
+                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
+                null,
+                new[] { typeof(int), typeof(string) },
+                null);
+            if (roleMgr == null || send == null)
+            {
+                WriteLog("escort random: SendConfig 反射失败");
+                return;
+            }
+
+            var changed = 0;
+            for (var i = 0; i < uids.Count; i++)
+            {
+                var uid = uids[i];
+                var player = GetPlayer(uid);
+                if (player == null)
+                {
+                    WriteLog("escort random: 找不到玩家 uid尾" + TailUid(uid));
+                    continue;
+                }
+
+                var etcObj = GetMember(player, "etcFlag");
+                var flg = Convert.ToInt32(etcObj ?? 0);
+                if ((flg & BattleRandomFlag) != 0)
+                {
+                    WriteLog("escort random: 已是随机 uid尾" + TailUid(uid));
+                    continue;
+                }
+
+                var newFlg = flg | BattleRandomFlag;
+                send.Invoke(roleMgr, new object[] { newFlg, uid });
+                try
+                {
+                    var etcType = etcObj?.GetType();
+                    if (etcType != null && etcType.IsEnum)
+                    {
+                        SetMember(player, "etcFlag", Enum.ToObject(etcType, newFlg));
+                    }
+                    else
+                    {
+                        SetMember(player, "etcFlag", newFlg);
+                    }
+                }
+                catch
+                {
+                    // ignore local mirror
+                }
+
+                changed++;
+                WriteLog("escort random: 合击→随机 uid尾" + TailUid(uid) + " flg " + flg + "->" + newFlg);
+            }
+
+            if (changed > 0)
+            {
+                Tip("攻击模式已改为随机");
+            }
+        }
+        catch (Exception ex)
+        {
+            WriteLog("EnsureOnlineAttackModeRandom EX: " + RootMessage(ex));
+        }
+    }
+
     /// <summary>对所有队员发送重置洗礼5（#99，resetId 有效才发）。</summary>
     private static void ResetBaptism5ForAll()
     {
@@ -38669,6 +44557,25 @@ public static partial class SeqChapterTestUi
         }
     }
 
+    /// <summary>吃完后第一次关掉储备的时间。回包可能再打开，隔 0.8 秒再关一次。</summary>
+    private static long _hpMpPanelCloseAtMs;
+
+    /// <summary>吃完料理关掉储备界面。没开过不创建。</summary>
+    private static void TryDismissHpMpAddPanel()
+    {
+        try
+        {
+            if (TryCloseExistingUiPanel("HpMpAddPanel"))
+            {
+                WriteLog("dismiss hpmp add panel");
+            }
+        }
+        catch (Exception ex)
+        {
+            WriteLog("dismiss hpmp add panel EX " + RootMessage(ex));
+        }
+    }
+
     private static bool TryCloseUiPanel(string panelTypeName)
     {
         return TryCloseExistingUiPanel(panelTypeName);
@@ -38871,7 +44778,8 @@ public static partial class SeqChapterTestUi
     private static void StartWarpWait()
     {
         if (_floraHealActive || _banshanTestActive || _wildExActive || _dojoRunActive || _dojoHellActive
-            || _brawlSignActive || _moneyFarmActive || _crystalChallengeActive || _saveGoldActive)
+            || _brawlSignActive || _moneyFarmActive || _crystalChallengeActive || _saveGoldActive || _coinExActive
+            || _brownActive || _petSplitActive || _hangNavActive || _sellStoneActive)
         {
             Tip("请先停其它脚本");
             return;
@@ -45024,7 +50932,7 @@ public static partial class SeqChapterTestUi
     /// 官方签名 SendActivity(type, KUid, id=0, activityId=0, code="", index=0) 共 6 参。
     /// 反射 Invoke 必须把可选参数也填上，否则 TargetParameterCountException。
     /// </summary>
-    private static bool TrySendActivity(string type, string uid, int id, int activityId)
+    private static bool TrySendActivity(string type, string uid, int id, int activityId, string code = "")
     {
         try
         {
@@ -45086,7 +50994,11 @@ public static partial class SeqChapterTestUi
 
             for (var i = 4; i < ps2.Length; i++)
             {
-                if (ps2[i].HasDefaultValue)
+                if (i == 4 && ps2[i].ParameterType == typeof(string))
+                {
+                    args[i] = code ?? "";
+                }
+                else if (ps2[i].HasDefaultValue)
                 {
                     args[i] = ps2[i].DefaultValue;
                 }
@@ -45790,6 +51702,28 @@ public static partial class SeqChapterTestUi
 
     private static string FormatEscortStatus()
     {
+        if (_thanksActive)
+        {
+            return "感恩循环: 第" + (_thanksRound + 1) + "轮 " + ThanksDiffLabel()
+                   + " 任务#" + ThanksMissionId
+                   + "\n" + ThanksPhaseText()
+                   + (string.IsNullOrEmpty(_thanksNote) ? "" : "\n" + _thanksNote);
+        }
+
+        if (_halloweenActive)
+        {
+            return "万圣活动: 第" + (_halloweenRound + 1) + "轮 任务#" + HalloweenMissionId
+                   + "\n" + HalloweenPhaseText()
+                   + (string.IsNullOrEmpty(_halloweenNote) ? "" : "\n" + _halloweenNote);
+        }
+
+        if (_chongyangActive)
+        {
+            return "重阳活动: 第" + (_chongyangRound + 1) + "轮 任务#" + ChongyangMissionId
+                   + "\n" + ChongyangPhaseText()
+                   + (string.IsNullOrEmpty(_chongyangNote) ? "" : "\n" + _chongyangNote);
+        }
+
         if (_relicActive)
         {
             return "魔物遗迹循环: " + RelicStageLabel()
@@ -46413,6 +52347,13 @@ public static partial class SeqChapterTestUi
         _escortPaused = false;
         _escortPauseReason = "";
         _escortLastDiag = "";
+        if (_chongyangActive && _chongyangPaused)
+        {
+            _chongyangPaused = false;
+            _chongyangSawForceQuit = false;
+            _chongyangNote = "继续";
+        }
+
         StopEscortAlertRing();
         // 用户点「继续」：清零本步骤恢复计数，重新开始卡楼梯检测
         _escortRecoverAttempts = 0;
@@ -46599,6 +52540,28 @@ public static partial class SeqChapterTestUi
             }
         }
 
+        if (_chongyangOwnsEscort && _escortMissionId == ChongyangMissionId)
+        {
+            try
+            {
+                var sn = GetEscortMissionStepNum();
+                _escortLastStepNum = sn;
+                if (TryStartChongyangCaveTeleport(sn, "begin"))
+                {
+                    _escortAwaitingReadyMs = 0;
+                    _escortLastDiag = "";
+                    WriteLog("escort begin idx=" + index + " id=" + _escortMissionId
+                             + " title=" + _escortMissionTitle + " chongyang-cave step=" + sn);
+                    Tip("任务护航：(" + (index + 1) + "/" + _escortQueue.Count + ") #" + _escortMissionId);
+                    return true;
+                }
+            }
+            catch
+            {
+                // ignore，走普通点任务
+            }
+        }
+
         if (_escortMissionId == Baptism5MissionId)
         {
             _baptism5NavAborted = false;
@@ -46710,6 +52673,11 @@ public static partial class SeqChapterTestUi
         _escortRecoverAttempts = 0;
         _escortMissionId = -1;
         _escortMissionTitle = "";
+        if (_chongyangOwnsEscort)
+        {
+            ChongyangOnMissionDone(doneId);
+            return;
+        }
 
         var next = _escortQueueIndex + 1;
         if (next >= _escortQueue.Count)
@@ -46950,6 +52918,13 @@ public static partial class SeqChapterTestUi
             StopZhongyuanAll(string.IsNullOrEmpty(tipMsg) ? "已取消护航" : tipMsg);
             return;
         }
+
+        if (_ninjaOwnsEscort)
+        {
+            StopNinjaJob(string.IsNullOrEmpty(tipMsg) ? "护航已取消" : tipMsg);
+            return;
+        }
+
         // 若龙族循环激活，一并停止循环标志
         if (_dragonLoopActive)
         {
@@ -47414,14 +53389,16 @@ public static partial class SeqChapterTestUi
 
     private static void TickEscort()
     {
-        if (IsEscapeDown() && _skCNavActive)
+        if (EscortEscapeListening() && IsEscapeDown())
+        {
+        if (_skCNavActive)
         {
             StopSkCNav("已按 ESC 停止");
             return;
         }
 
-        if (IsEscapeDown() && (_escortPicking || _escortActive || _escortPaused
-            || _dragonLoopActive || _midAutumnLoopActive || _baptismPrepActive || _relicActive))
+        if (_escortPicking || _escortActive || _escortPaused
+            || _dragonLoopActive || _midAutumnLoopActive || _baptismPrepActive || _relicActive)
         {
             if (_relicActive)
             {
@@ -47466,6 +53443,7 @@ public static partial class SeqChapterTestUi
 
             CancelEscort(true, "已按 ESC 取消，队列已清空");
             return;
+        }
         }
 
         if (_dragonLoopActive && (_dragonPhase == 1 || _dragonPhase == 2 || _dragonPhase == 4))
@@ -47521,9 +53499,18 @@ public static partial class SeqChapterTestUi
         // 护航进行中（含七夕/龙城）：每拍跟踪战斗边沿；战后少人一律暂停。
         // 必须放在各类 pending early-return 之前，否则会漏检。
         TickEscortBattleExitTeamGuard();
+        // 战败要先于挂机传送。腐烂南瓜战败只暂停，不回城。
+        TickHalloweenDefeatWatch();
+        TickThanksDefeatWatch();
 
         // 暂停：不自动点对话 / 不推进队列 / 不卡楼梯；允许手动接管（点其它任务不终止）
         if (_escortPaused)
+        {
+            return;
+        }
+
+        MaybeBeginChongyangBossSettle();
+        if (ChongyangBossSettleBlocking())
         {
             return;
         }
@@ -47534,6 +53521,11 @@ public static partial class SeqChapterTestUi
         }
 
         var now = NowMs();
+        if (ThanksBossLineDue(now) || TryHoldChongyangYaliute(now) || HalloweenTravelDue(now) || HalloweenFlashlightDue(now) || ThanksTravelDue(now))
+        {
+            return;
+        }
+
         var inBattleEarly = false;
         try
         {
@@ -47579,12 +53571,28 @@ public static partial class SeqChapterTestUi
             return;
         }
 
+        if (TryTickChongyangBossLine(now) || HalloweenBossLineDue(now))
+        {
+            return;
+        }
+
+        if (_ninjaOwnsEscort && NinjaJobReachedOpa())
+        {
+            NinjaJobLeaveEscort();
+            return;
+        }
+
         var skipMoonRabbitLastDialogue = TempMidAutumnEscort119 && _midAutumnLoopActive
             && _escortMissionId == MoonRabbitMissionId
             && (_escort119TicketBankPending || GetEscortMissionStepNum() == MoonRabbitLastStep);
-        if (!skipMoonRabbitLastDialogue)
+        if (!_ninjaOwnsEscort && !skipMoonRabbitLastDialogue)
         {
-            if (TryAutoPickDialogue())
+            if ((_halloweenBossNeedConfirm && TryConfirmHalloweenBossPopup())
+                || (_thanksBossNeedConfirm && TryConfirmThanksBossPopup()))
+            {
+                _lastActivityMs = now;
+            }
+            else if (TryAutoPickDialogue())
             {
                 _lastActivityMs = now;
             }
@@ -47719,8 +53727,9 @@ public static partial class SeqChapterTestUi
             return;
         }
 
-        if (TempMidAutumnEscort119 && _escortHangupTeleportPending)
+        if (_escortHangupTeleportPending && TempMidAutumnEscort119)
         {
+            var chongyangTeleport = _chongyangOwnsEscort && _escortMissionId == ChongyangMissionId;
             var arrived = false;
             try
             {
@@ -47743,11 +53752,29 @@ public static partial class SeqChapterTestUi
                 return;
             }
 
+            if (chongyangTeleport && arrived)
+            {
+                if (_escortHangupTeleportLandedMs <= 0)
+                {
+                    _escortHangupTeleportLandedMs = now;
+                }
+
+                if (now - _escortHangupTeleportLandedMs < ChongyangAfterTeleportNavMs)
+                {
+                    AbortEscortTaskPathFully("chongyang-hangup-landed");
+                    return;
+                }
+            }
+
             _escortHangupTeleportPending = false;
             _escortHangupTeleportExpectFloor = 0;
-            if (!ClickEscortTaskNav("119-after-hangup-teleport"))
+            _escortHangupTeleportLandedMs = 0;
+            var afterTeleport = chongyangTeleport
+                ? "chongyang-after-hangup-teleport"
+                : "119-after-hangup-teleport";
+            if (!ClickEscortTaskNav(afterTeleport))
             {
-                PauseEscortOnConditionFail("119-after-hangup-teleport");
+                PauseEscortOnConditionFail(afterTeleport);
             }
 
             return;
@@ -47771,6 +53798,23 @@ public static partial class SeqChapterTestUi
                     || TryStartMoonRabbitBrownTeleport(sn, "tick")
                     || TryStartMoonRabbitReefTeleport(sn, "tick")
                     || TryStartMoonRabbitLastStepBank(sn, "tick"))
+                {
+                    return;
+                }
+            }
+            catch
+            {
+                // ignore
+            }
+        }
+
+        if (_chongyangOwnsEscort && _escortMissionId == ChongyangMissionId
+            && !_escortHangupTeleportPending && !_escortLoginGatePending && !_escortUseItemPending)
+        {
+            try
+            {
+                var sn = GetEscortMissionStepNum();
+                if (TryStartChongyangCaveTeleport(sn, "tick"))
                 {
                     return;
                 }
@@ -47959,6 +54003,35 @@ public static partial class SeqChapterTestUi
                     AbortEscortTaskPathFully("119-step2-wait-battle");
                     ClearEscortStuckPending();
                     WriteLog("119 login-gate defer in-battle step=" + prevStep + "->" + stepNum);
+                    return;
+                }
+            }
+
+            if (_halloweenOwnsEscort && _escortMissionId == HalloweenMissionId && prevStep >= 0)
+            {
+                HalloweenRememberStep(stepNum, now);
+                if (TryHalloweenRoundWrapped(prevStep, stepNum))
+                {
+                    return;
+                }
+
+                if (TryHoldHalloweenTravel(now))
+                {
+                    WriteLog("halloween travel on step-change " + prevStep + "->" + stepNum);
+                    return;
+                }
+            }
+
+            if (_chongyangOwnsEscort && _escortMissionId == ChongyangMissionId && prevStep >= 0)
+            {
+                if (TryChongyangRoundWrapped(prevStep, stepNum))
+                {
+                    return;
+                }
+
+                if (TryStartChongyangCaveTeleport(stepNum, "step-change"))
+                {
+                    WriteLog("chongyang cave on step-change " + prevStep + "->" + stepNum);
                     return;
                 }
             }
@@ -48351,6 +54424,11 @@ public static partial class SeqChapterTestUi
             foreach (var keyObj in dataList)
             {
                 var id = Convert.ToInt32(keyObj);
+                if (id == HalloweenMissionId)
+                {
+                    continue;
+                }
+
                 if (!idict.Contains(id))
                 {
                     continue;
@@ -48642,6 +54720,8 @@ public static partial class SeqChapterTestUi
             {
                 _baptismSawForceQuit = true;
             }
+
+            NoteChongyangForceQuit();
         }
 
         if (_escortPrevInBattle && !inBattle)
@@ -48650,8 +54730,14 @@ public static partial class SeqChapterTestUi
             WriteLog("escort battle exit idle reset id=" + _escortMissionId
                      + " dragon=" + _dragonLoopActive + " qixi=" + _midAutumnLoopActive
                      + " baptism=" + _baptismPrepActive
-                     + " forceQuitSawBap=" + _baptismSawForceQuit);
-            if (!_escortPaused)
+                     + " chongyang=" + _chongyangActive
+                     + " forceQuitSawBap=" + _baptismSawForceQuit
+                     + " forceQuitSawChongyang=" + _chongyangSawForceQuit);
+            if (_chongyangActive && (_chongyangSawForceQuit || IsForceQuitBattleNow()))
+            {
+                PauseChongyangOnDefeat(null);
+            }
+            else if (!_escortPaused)
             {
                 if (_baptismPrepActive && _baptismSawForceQuit)
                 {
@@ -49439,30 +55525,71 @@ public static partial class SeqChapterTestUi
         }
     }
 
+    private static bool _escapeLookupReady;
+    private static MethodInfo _escapeGetKeyDown;
+    private static object _escapeKey;
+    private static int _battleWatchTick = -1;
+    private static long _battleWatchAt;
+    private static bool _battleWatchIn;
+    private static bool _battleWatchLatched;
+    private const long BattleWatchIdleMs = 250;
+
+    /// <summary>没开护航、遗迹、偷渡导航时不读键盘。</summary>
+    private static bool EscortEscapeListening()
+    {
+        return _skCNavActive || _escortPicking || _escortActive || _escortPaused
+            || _dragonLoopActive || _midAutumnLoopActive || _baptismPrepActive || _relicActive;
+    }
+
     private static bool IsEscapeDown()
     {
         try
         {
-            var input = FindType("UnityEngine.Input");
-            var keyCodeType = FindType("UnityEngine.KeyCode");
-            if (input == null || keyCodeType == null)
+            if (!_escapeLookupReady)
             {
-                return false;
+                var input = FindType("UnityEngine.Input");
+                var keyCodeType = FindType("UnityEngine.KeyCode");
+                if (input == null || keyCodeType == null)
+                {
+                    return false;
+                }
+
+                _escapeKey = Enum.Parse(keyCodeType, "Escape");
+                _escapeGetKeyDown = input.GetMethod("GetKeyDown", new[] { keyCodeType });
+                _escapeLookupReady = _escapeGetKeyDown != null;
+                if (!_escapeLookupReady)
+                {
+                    return false;
+                }
             }
 
-            var escape = Enum.Parse(keyCodeType, "Escape");
-            var m = input.GetMethod("GetKeyDown", new[] { keyCodeType });
-            if (m == null)
-            {
-                return false;
-            }
-
-            return Convert.ToBoolean(m.Invoke(null, new[] { escape }));
+            return Convert.ToBoolean(_escapeGetKeyDown.Invoke(null, new[] { _escapeKey }));
         }
         catch
         {
             return false;
         }
+    }
+
+    /// <summary>战斗外最多 250ms 查一次是否在战斗；进战后同一帧只查一次。</summary>
+    private static bool BattleWatchInBattle()
+    {
+        if (_battleWatchTick == _updateCalls)
+        {
+            return _battleWatchIn;
+        }
+
+        var now = NowMs();
+        if (!_battleWatchLatched && now - _battleWatchAt < BattleWatchIdleMs)
+        {
+            return false;
+        }
+
+        _battleWatchTick = _updateCalls;
+        _battleWatchAt = now;
+        _battleWatchIn = IsInBattleNow();
+        _battleWatchLatched = _battleWatchIn;
+        return _battleWatchIn;
     }
 
     /// <summary>
@@ -50146,6 +56273,7 @@ public static partial class SeqChapterTestUi
         _escort119TeleportDone7 = false;
         _escortHangupTeleportPending = false;
         _escortHangupTeleportAtMs = 0;
+        _escortHangupTeleportLandedMs = 0;
         _escortHangupTeleportExpectFloor = 0;
         _escort119TicketBankDone = false;
         _escort119TicketBankPending = false;
@@ -50318,6 +56446,11 @@ public static partial class SeqChapterTestUi
     {
         try
         {
+            if (ThanksBossLineDue(NowMs()) || TryHoldChongyangYaliute(NowMs()) || HalloweenTravelDue(NowMs()) || HalloweenFlashlightDropBlocking() || ThanksTravelDue(NowMs()))
+            {
+                return true;
+            }
+
             var mapLoading = IsMapLoading();
             var mission = GetSidebarTaskMissionData(_escortMissionId) ?? GetMissionDataById(_escortMissionId);
             if (mission == null)
@@ -51066,13 +57199,25 @@ public static partial class SeqChapterTestUi
                 null,
                 new[] { typeof(string), typeof(int) },
                 null);
+            if (send != null)
+            {
+                send.Invoke(tm, new object[] { "挂机传送", navId });
+                return true;
+            }
+
+            send = tm?.GetType().GetMethod(
+                "SendMisc",
+                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
+                null,
+                new[] { typeof(int) },
+                null);
             if (send == null)
             {
                 WriteLog("119 SendMisc method miss");
                 return false;
             }
 
-            send.Invoke(tm, new object[] { "挂机传送", navId });
+            send.Invoke(tm, new object[] { navId });
             return true;
         }
         catch (Exception ex)
@@ -51459,12 +57604,12 @@ public static partial class SeqChapterTestUi
                     continue;
                 }
 
-                if (!ItemDataMatchesKeyword(GetMember(item, "data"), keyword))
+                var data = GetMember(item, "data");
+                if (!BagDataMatchesKeyword(data, keyword))
                 {
                     continue;
                 }
 
-                var data = GetMember(item, "data");
                 n += Convert.ToInt32(GetMember(data, "Pile") ?? GetProp(data, "Pile") ?? 1);
             }
 
@@ -51490,6 +57635,33 @@ public static partial class SeqChapterTestUi
             GetProp(data, "Secretname") ?? GetMember(data, "Secretname") ?? "") ?? "";
         return name.IndexOf(keyword, StringComparison.Ordinal) >= 0
                || secret.IndexOf(keyword, StringComparison.Ordinal) >= 0;
+    }
+
+    /// <summary>
+    /// 背包格子先对实例 Name/Secretname。对不上再按道具号查表。
+    /// 未鉴定料理的实例名是「料理」，鉴定名「寿喜锅」只在道具表 Secretname 上。
+    /// </summary>
+    private static bool BagDataMatchesKeyword(object data, string keyword)
+    {
+        if (ItemDataMatchesKeyword(data, keyword))
+        {
+            return true;
+        }
+
+        if (data == null || string.IsNullOrEmpty(keyword))
+        {
+            return false;
+        }
+
+        var itemId = Convert.ToInt32(
+            GetMember(data, "Id") ?? GetProp(data, "Id")
+            ?? GetMember(data, "Itemid") ?? GetProp(data, "Itemid") ?? 0);
+        if (itemId <= 0)
+        {
+            return false;
+        }
+
+        return ItemDataMatchesKeyword(TryGetItemConfigById(itemId), keyword);
     }
 
     private static bool StoreBagItemsToAccountBank(string uid, string keyword)
@@ -51521,7 +57693,7 @@ public static partial class SeqChapterTestUi
                 }
 
                 var data = GetMember(item, "data");
-                if (!ItemDataMatchesKeyword(data, keyword))
+                if (!BagDataMatchesKeyword(data, keyword))
                 {
                     continue;
                 }
@@ -52269,8 +58441,8 @@ public static partial class SeqChapterTestUi
         RefreshScriptTabIfVisible();
     }
 
-    /// <summary>中控「治疗回城」。与脚本页「法兰治疗测试」相同。成功返回「已启动」。</summary>
-    public static string TryStartFloraHealFromControl()
+    /// <summary>中控「治疗回城」。townOnly 时回到记录点 2 就结束。成功返回「已启动」。</summary>
+    public static string TryStartFloraHealFromControl(bool townOnly)
     {
         if (_floraHealActive)
         {
@@ -52279,7 +58451,7 @@ public static partial class SeqChapterTestUi
         }
 
         _floraHealFromControl = false;
-        StartFloraHeal(false);
+        StartFloraHeal(false, townOnly);
         if (!_floraHealActive)
         {
             SetControlResult(false, "未启动");
@@ -52287,7 +58459,7 @@ public static partial class SeqChapterTestUi
         }
 
         _floraHealFromControl = true;
-        SetControlResult(false, "进行中 治疗回城");
+        SetControlResult(false, townOnly ? "进行中 仅回城" : "进行中 治疗回城");
         return "已启动";
     }
 
@@ -52296,7 +58468,7 @@ public static partial class SeqChapterTestUi
     /// 流程：回城点2 → 1000(82,83)切图1111 → (7,33) → 点迪拉 → 全队回复 → 再回城点2。
     /// 七夕：先丢队长背包绿/红头盔再走上述流程。
     /// </summary>
-    private static void StartFloraHeal(bool resumeEscort)
+    private static void StartFloraHeal(bool resumeEscort, bool townOnly = false)
     {
         if (_floraHealActive)
         {
@@ -52314,16 +58486,24 @@ public static partial class SeqChapterTestUi
         }
 
         _floraHealResumeEscort = resumeEscort;
+        _floraHealTownOnly = townOnly && !resumeEscort;
         _floraHealActive = true;
         _floraHealPhase = resumeEscort ? FloraHealPhaseDropHelmets : FloraHealPhaseReturn;
         _floraHealStepTries = 0;
         _floraHealActionAtMs = 0;
         _floraHealNeedRetry = false;
         _floraHealLastLookMs = 0;
+        _floraHealConfirmSeq = int.MinValue;
+        _floraHealBtnDump = "";
         _floraHealDelayUntilMs = 0;
-        _floraHealNote = resumeEscort ? "丢弃绿/红头盔" : "回城记录点2";
-        Tip(resumeEscort ? "七夕循环：先丢绿/红头盔再治疗" : "法兰治疗：已启动");
-        WriteLog("flora-heal start resumeEscort=" + resumeEscort + " phase=" + _floraHealPhase);
+        _floraHealNote = resumeEscort
+            ? "丢弃绿/红头盔"
+            : (_floraHealTownOnly ? "仅回城 记录点2" : "回城记录点2");
+        Tip(resumeEscort
+            ? "七夕循环：先丢绿/红头盔再治疗"
+            : (_floraHealTownOnly ? "治疗回城：仅回城" : "法兰治疗：已启动"));
+        WriteLog("flora-heal start resumeEscort=" + resumeEscort
+            + " townOnly=" + _floraHealTownOnly + " phase=" + _floraHealPhase);
         try
         {
             if (Convert.ToBoolean(GetStaticMember("BattleDataHolder", "IsInBattle") ?? false))
@@ -52356,6 +58536,7 @@ public static partial class SeqChapterTestUi
         var resume = _floraHealResumeEscort;
         var fromControl = _floraHealFromControl;
         _floraHealFromControl = false;
+        _floraHealTownOnly = false;
         _floraHealActive = false;
         _floraHealPhase = FloraHealPhaseIdle;
         _floraHealResumeEscort = false;
@@ -53105,7 +59286,7 @@ public static partial class SeqChapterTestUi
         }
     }
 
-    private static bool TryPickFirstDialogueOption(int optionIndex = 0, bool announceFullScript = true)
+    private static bool TryPickFirstDialogueOption(int optionIndex = 0, bool announceFullScript = true, bool pickCancel = false)
     {
         try
         {
@@ -53143,6 +59324,18 @@ public static partial class SeqChapterTestUi
                 if (string.IsNullOrEmpty(name) || value < 0)
                 {
                     continue;
+                }
+
+                if (pickCancel)
+                {
+                    if (!IsDialogueCancelName(name))
+                    {
+                        continue;
+                    }
+
+                    pickValue = value;
+                    pickName = name;
+                    break;
                 }
 
                 if (IsDialogueCancelName(name))
@@ -53273,7 +59466,7 @@ public static partial class SeqChapterTestUi
 
     private static void TickFloraHeal()
     {
-        if (!_floraHealActive)
+        if (!_floraHealActive || _chongyangPaused || _halloweenPaused || ChongyangBossSettleBlocking())
         {
             return;
         }
@@ -53323,6 +59516,12 @@ public static partial class SeqChapterTestUi
                 if (IsAtFloraHealReturn(floor, x, y))
                 {
                     _floraHealStepTries = 0;
+                    if (_floraHealTownOnly)
+                    {
+                        StopFloraHeal("已回城点2", true);
+                        return;
+                    }
+
                     FloraHealBeginDelay(FloraHealPhaseDelayAfterReturn, "已回城点2，等 1 秒");
                     return;
                 }
@@ -53370,14 +59569,15 @@ public static partial class SeqChapterTestUi
                 break;
 
             case FloraHealPhaseLookNpc:
-                if (IsDialoguePanelOpen())
+                if (FloraHealTeamMenuOpen())
                 {
                     FloraHealBeginDelay(FloraHealPhaseDelayAfterLook, "对话已开，等 1 秒");
                     return;
                 }
 
-                if (_floraHealLastLookMs > 0 && now - _floraHealLastLookMs < FloraHealLookRetryMs)
+                if (_floraHealLastLookMs > 0 && now - _floraHealLastLookMs < 1000)
                 {
+                    _floraHealNote = "已点迪拉，没反应再点";
                     return;
                 }
 
@@ -53402,22 +59602,24 @@ public static partial class SeqChapterTestUi
                 break;
 
             case FloraHealPhasePick:
-                if (!IsDialoguePanelOpen())
+                if (!FloraHealTeamMenuOpen())
                 {
                     _floraHealPhase = FloraHealPhaseLookNpc;
                     _floraHealLastLookMs = 0;
-                    _floraHealNote = "对话关了，再点迪拉";
+                    _floraHealNote = "护士没反应，再点一次";
+                    WriteLog("flora-heal nurse no menu, look again");
                     return;
                 }
 
-                if (TryPickFloraHealOption())
+                bool teamHeal;
+                if (TryPickFloraHealOption(out teamHeal) && teamHeal)
                 {
                     FloraHealEnterStep(FloraHealPhaseReturnHome, "治疗完成，回法兰城点2");
                     FloraHealDoReturn();
                     return;
                 }
 
-                _floraHealNote = "选项未出现，等待";
+                _floraHealNote = "等全队回复";
                 break;
 
             case FloraHealPhaseReturnHome:
@@ -53872,8 +60074,9 @@ public static partial class SeqChapterTestUi
         return -1;
     }
 
-    private static bool TryPickFloraHealOption()
+    private static bool TryPickFloraHealOption(out bool teamHeal)
     {
+        teamHeal = false;
         try
         {
             var npcMgr = GetManagerInstance("NpcManager");
@@ -53896,12 +60099,19 @@ public static partial class SeqChapterTestUi
 
             int pickValue;
             string pickName;
-            if (!TryChooseFloraHealButton(buttonData, out pickValue, out pickName))
+            if (!TryChooseFloraHealButton(buttonData, out pickValue, out pickName, out teamHeal))
             {
                 return false;
             }
 
             var seqno = Convert.ToInt32(GetMember(wmdb, "seqno") ?? 0);
+            if (!teamHeal
+                && seqno == _floraHealConfirmSeq
+                && NowMs() - _floraHealConfirmMs < DialogueClickIntervalMs)
+            {
+                return false;
+            }
+
             var windowTypeObj = GetMember(wmdb, "windowType");
             var windowType = Convert.ToInt32(windowTypeObj ?? 0);
             int select;
@@ -53968,8 +60178,19 @@ public static partial class SeqChapterTestUi
             }
 
             send8.Invoke(npcMgr, args);
-            WriteLog("flora-heal pick " + pickName + " v=" + pickValue + " seq=" + seqno);
-            Tip("法兰治疗：已选" + pickName);
+            if (!teamHeal)
+            {
+                _floraHealConfirmSeq = seqno;
+                _floraHealConfirmMs = NowMs();
+            }
+
+            WriteLog("flora-heal pick " + pickName + " v=" + pickValue + " seq=" + seqno
+                     + (teamHeal ? " team" : " confirm"));
+            if (teamHeal)
+            {
+                Tip("法兰治疗：已选" + pickName);
+            }
+
             return true;
         }
         catch (Exception ex)
@@ -53979,10 +60200,11 @@ public static partial class SeqChapterTestUi
         }
     }
 
-    private static bool TryChooseFloraHealButton(Array buttonData, out int pickValue, out string pickName)
+    private static bool TryChooseFloraHealButton(Array buttonData, out int pickValue, out string pickName, out bool teamHeal)
     {
         pickValue = -1;
         pickName = null;
+        teamHeal = false;
         var options = new System.Collections.Generic.List<System.Collections.Generic.KeyValuePair<int, string>>();
         var dump = "";
         for (var i = 0; i < buttonData.Length && i < 9; i++)
@@ -54014,7 +60236,12 @@ public static partial class SeqChapterTestUi
             options.Add(new System.Collections.Generic.KeyValuePair<int, string>(value, name));
         }
 
-        WriteLog("flora-heal buttons " + dump);
+        if (!string.Equals(dump, _floraHealBtnDump, StringComparison.Ordinal))
+        {
+            _floraHealBtnDump = dump;
+            WriteLog("flora-heal buttons " + dump);
+        }
+
         for (var i = 0; i < options.Count; i++)
         {
             var n = NormalizeDialogueBtnName(options[i].Value);
@@ -54022,16 +60249,50 @@ public static partial class SeqChapterTestUi
             {
                 pickValue = options[i].Key;
                 pickName = options[i].Value;
+                teamHeal = true;
                 return true;
             }
         }
 
-        var idx = FloraHealOptionIndex - 1;
-        if (idx >= 0 && idx < options.Count)
+        return false;
+    }
+
+    /// <summary>护士菜单已经出来（有全队回复）。别的弹窗不算点到了。</summary>
+    private static bool FloraHealTeamMenuOpen()
+    {
+        try
         {
-            pickValue = options[idx].Key;
-            pickName = options[idx].Value;
-            return true;
+            if (!IsDialoguePanelOpen())
+            {
+                return false;
+            }
+
+            var npcMgr = GetManagerInstance("NpcManager");
+            var wmdb = npcMgr == null ? null : GetMember(npcMgr, "wmdb");
+            var buttonData = wmdb == null ? null : GetMember(wmdb, "buttonData") as Array;
+            if (buttonData == null)
+            {
+                return false;
+            }
+
+            for (var i = 0; i < buttonData.Length && i < 9; i++)
+            {
+                var btn = buttonData.GetValue(i);
+                if (btn == null)
+                {
+                    continue;
+                }
+
+                var name = NormalizeDialogueBtnName(Convert.ToString(GetMember(btn, "name") ?? "") ?? "");
+                if (name.IndexOf(FloraHealOptionName, StringComparison.Ordinal) >= 0)
+                {
+                    return true;
+                }
+            }
+        }
+        catch
+        {
+            // ignore
         }
 
         return false;
@@ -54282,6 +60543,13 @@ public static partial class SeqChapterTestUi
             {
                 WriteLog("ClickEscortTaskNav miss id=" + _escortMissionId + " reason=" + reason);
                 return false;
+            }
+
+            var flashlightResume = string.Equals(reason, "halloween-after-flashlight", StringComparison.Ordinal);
+            if (!flashlightResume
+                && (ThanksBossLineDue(NowMs()) || TryHoldChongyangYaliute(NowMs()) || HalloweenTravelDue(NowMs()) || HalloweenFlashlightDropBlocking() || ThanksTravelDue(NowMs())))
+            {
+                return true;
             }
 
             // 卡楼梯恢复：先停掉随机挪格，再点任务，避免 MoveTo 互相取消
@@ -55422,6 +61690,13 @@ public static partial class SeqChapterTestUi
     {
         pickValue = -1;
         pickName = null;
+        if (TryPickHalloweenBossOption(buttonData, out pickValue, out pickName)
+            || TryPickThanksOption(buttonData, out pickValue, out pickName)
+            || TryPickChongyangBossOption(buttonData, out pickValue, out pickName))
+        {
+            return;
+        }
+
         var preferWing = IsWingWizardPending();
         int nextValue = -1;
         string nextName = null;
@@ -56524,6 +62799,75 @@ public static partial class SeqChapterTestUi
         }
     }
 
+    // 类型和方法只查一次。新程序集加载后（数量变了）整表作废再查。
+    private struct InstSlot
+    {
+        public PropertyInfo Prop;
+        public FieldInfo Field;
+    }
+
+    private static readonly Dictionary<string, Type> _typeCache = new Dictionary<string, Type>(StringComparer.Ordinal);
+    private static readonly Dictionary<string, InstSlot> _staticSlots = new Dictionary<string, InstSlot>(StringComparer.Ordinal);
+    private static readonly Dictionary<Type, Dictionary<string, InstSlot>> _instSlots = new Dictionary<Type, Dictionary<string, InstSlot>>();
+    private static readonly Dictionary<string, PropertyInfo> _mgrPropCache = new Dictionary<string, PropertyInfo>(StringComparer.Ordinal);
+    private static readonly Dictionary<string, MethodInfo> _mgrMethodCache = new Dictionary<string, MethodInfo>(StringComparer.Ordinal);
+    private static int _reflAsmCount = -1;
+    private static MethodInfo _unityNullEq;
+    private static bool _unityNullEqReady;
+
+    private static void ResetReflectionCacheIfAssembliesChanged()
+    {
+        int n;
+        try
+        {
+            n = AppDomain.CurrentDomain.GetAssemblies().Length;
+        }
+        catch
+        {
+            return;
+        }
+
+        if (n == _reflAsmCount)
+        {
+            return;
+        }
+
+        _reflAsmCount = n;
+        _typeCache.Clear();
+        _staticSlots.Clear();
+        _instSlots.Clear();
+        _mgrPropCache.Clear();
+        _mgrMethodCache.Clear();
+        _unityNullEq = null;
+        _unityNullEqReady = false;
+    }
+
+    private static InstSlot ResolveInstanceSlot(Type t, string name)
+    {
+        Dictionary<string, InstSlot> map;
+        if (!_instSlots.TryGetValue(t, out map))
+        {
+            map = new Dictionary<string, InstSlot>(StringComparer.Ordinal);
+            _instSlots[t] = map;
+        }
+
+        InstSlot slot;
+        if (map.TryGetValue(name, out slot))
+        {
+            return slot;
+        }
+
+        slot = default(InstSlot);
+        slot.Prop = t.GetProperty(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        if (slot.Prop == null)
+        {
+            slot.Field = t.GetField(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        }
+
+        map[name] = slot;
+        return slot;
+    }
+
     private static object GetMember(object obj, string name)
     {
         if (obj == null || string.IsNullOrEmpty(name))
@@ -56531,15 +62875,13 @@ public static partial class SeqChapterTestUi
             return null;
         }
 
-        var t = obj.GetType();
-        var p = t.GetProperty(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-        if (p != null)
+        var slot = ResolveInstanceSlot(obj.GetType(), name);
+        if (slot.Prop != null)
         {
-            return p.GetValue(obj, null);
+            return slot.Prop.GetValue(obj, null);
         }
 
-        var f = t.GetField(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-        return f != null ? f.GetValue(obj) : null;
+        return slot.Field != null ? slot.Field.GetValue(obj) : null;
     }
 
     private static void SetMember(object obj, string name, object value)
@@ -56549,34 +62891,49 @@ public static partial class SeqChapterTestUi
             return;
         }
 
-        var t = obj.GetType();
-        var p = t.GetProperty(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-        if (p != null && p.CanWrite)
+        var slot = ResolveInstanceSlot(obj.GetType(), name);
+        if (slot.Prop != null && slot.Prop.CanWrite)
         {
-            p.SetValue(obj, value, null);
+            slot.Prop.SetValue(obj, value, null);
             return;
         }
 
-        var f = t.GetField(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-        f?.SetValue(obj, value);
+        slot.Field?.SetValue(obj, value);
     }
 
     private static object GetStaticMember(string typeName, string name)
     {
-        var t = FindType(typeName);
-        if (t == null)
+        if (string.IsNullOrEmpty(typeName) || string.IsNullOrEmpty(name))
         {
             return null;
         }
 
-        var p = t.GetProperty(name, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
-        if (p != null)
+        var key = typeName + "\0" + name;
+        InstSlot slot;
+        if (!_staticSlots.TryGetValue(key, out slot))
         {
-            return p.GetValue(null, null);
+            var t = FindType(typeName);
+            if (t == null)
+            {
+                return null;
+            }
+
+            slot = default(InstSlot);
+            slot.Prop = t.GetProperty(name, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+            if (slot.Prop == null)
+            {
+                slot.Field = t.GetField(name, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+            }
+
+            _staticSlots[key] = slot;
         }
 
-        var f = t.GetField(name, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
-        return f != null ? f.GetValue(null) : null;
+        if (slot.Prop != null)
+        {
+            return slot.Prop.GetValue(null, null);
+        }
+
+        return slot.Field != null ? slot.Field.GetValue(null) : null;
     }
 
     private static object EnumValue(string enumTypeName, string name, int fallback)
@@ -56611,13 +62968,23 @@ public static partial class SeqChapterTestUi
 
         try
         {
-            var objectType = FindType("UnityEngine.Object");
-            var op = objectType?.GetMethod(
-                "op_Equality", BindingFlags.Public | BindingFlags.Static, null,
-                new[] { objectType, objectType }, null);
-            if (op != null)
+            if (!_unityNullEqReady)
             {
-                return (bool)op.Invoke(null, new object[] { obj, null });
+                var objectType = FindType("UnityEngine.Object");
+                if (objectType == null)
+                {
+                    return false;
+                }
+
+                _unityNullEq = objectType.GetMethod(
+                    "op_Equality", BindingFlags.Public | BindingFlags.Static, null,
+                    new[] { objectType, objectType }, null);
+                _unityNullEqReady = true;
+            }
+
+            if (_unityNullEq != null)
+            {
+                return (bool)_unityNullEq.Invoke(null, new object[] { obj, null });
             }
         }
         catch
@@ -56747,6 +63114,11 @@ public static partial class SeqChapterTestUi
     /// <summary>战斗页是否显示「圣骑士魔剑士」：存在 seqchapter_single_to_aoe_ui.flag 才显示。没有标记则按钮隐藏，功能也不默认开。</summary>
     private static bool SingleToAoeUiVisible()
     {
+        if (!EnableSingleToAoeFeature)
+        {
+            return false;
+        }
+
         try
         {
             foreach (var path in EnumerateHotfixAssetPaths(
@@ -56770,6 +63142,11 @@ public static partial class SeqChapterTestUi
     /// <summary>「圣骑士魔剑士」是否默认开：hotfixdata 存在 seqchapter_single_to_aoe.flag 即开。</summary>
     private static bool SingleToAoeDefaultEnabled()
     {
+        if (!EnableSingleToAoeFeature)
+        {
+            return false;
+        }
+
         try
         {
             foreach (var path in EnumerateHotfixAssetPaths(
@@ -56852,7 +63229,7 @@ public static partial class SeqChapterTestUi
                 return;
             }
 
-            if (!Convert.ToBoolean(GetStaticMember("BattleDataHolder", "IsInBattle") ?? false))
+            if (!BattleWatchInBattle())
             {
                 _pvpForceOffFeaturesTipDone = false;
                 return;
@@ -56907,16 +63284,7 @@ public static partial class SeqChapterTestUi
 
     private static Type FindLoadedType(string typeName)
     {
-        foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
-        {
-            var t = FindTypeInAsm(asm, typeName);
-            if (t != null)
-            {
-                return t;
-            }
-        }
-
-        return Type.GetType(typeName + ", " + typeName) ?? Type.GetType(typeName);
+        return FindType(typeName) ?? Type.GetType(typeName + ", " + typeName);
     }
 
     private static Type RequireType(string name)
@@ -56931,22 +63299,32 @@ public static partial class SeqChapterTestUi
             return null;
         }
 
-        var t = Type.GetType(name);
-        if (t != null)
+        Type cached;
+        if (_typeCache.TryGetValue(name, out cached))
         {
-            return t;
+            return cached;
         }
 
-        foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
+        var t = Type.GetType(name);
+        if (t == null)
         {
-            t = FindTypeInAsm(asm, name);
-            if (t != null)
+            var asms = AppDomain.CurrentDomain.GetAssemblies();
+            for (var i = 0; i < asms.Length; i++)
             {
-                return t;
+                t = FindTypeInAsm(asms[i], name);
+                if (t != null)
+                {
+                    break;
+                }
             }
         }
 
-        return null;
+        if (t != null)
+        {
+            _typeCache[name] = t;
+        }
+
+        return t;
     }
 
     private static Type FindTypeInAsm(Assembly asm, string name)
@@ -56966,6 +63344,12 @@ public static partial class SeqChapterTestUi
         if (string.IsNullOrEmpty(simpleName))
         {
             return null;
+        }
+
+        Type cached;
+        if (_typeCache.TryGetValue(simpleName, out cached))
+        {
+            return cached;
         }
 
         foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
@@ -56995,6 +63379,7 @@ public static partial class SeqChapterTestUi
                 var t = types[i];
                 if (t != null && t.Name == simpleName)
                 {
+                    _typeCache[simpleName] = t;
                     return t;
                 }
             }
@@ -57007,6 +63392,18 @@ public static partial class SeqChapterTestUi
     {
         try
         {
+            PropertyInfo cachedProp;
+            if (_mgrPropCache.TryGetValue(typeName, out cachedProp))
+            {
+                return cachedProp.GetValue(null, null);
+            }
+
+            MethodInfo cachedMethod;
+            if (_mgrMethodCache.TryGetValue(typeName, out cachedMethod))
+            {
+                return cachedMethod.Invoke(null, null);
+            }
+
             var mgrType = FindType(typeName);
             if (mgrType == null)
             {
@@ -57024,6 +63421,7 @@ public static partial class SeqChapterTestUi
                     var inst = instProp?.GetValue(null, null);
                     if (inst != null)
                     {
+                        _mgrPropCache[typeName] = instProp;
                         return inst;
                     }
                 }
@@ -57038,6 +63436,7 @@ public static partial class SeqChapterTestUi
                     var inst = getter?.Invoke(null, null);
                     if (inst != null)
                     {
+                        _mgrMethodCache[typeName] = getter;
                         return inst;
                     }
                 }
@@ -57073,6 +63472,7 @@ public static partial class SeqChapterTestUi
                     var inst = prop.GetValue(null, null);
                     if (inst != null)
                     {
+                        _mgrPropCache[typeName] = prop;
                         return inst;
                     }
                 }

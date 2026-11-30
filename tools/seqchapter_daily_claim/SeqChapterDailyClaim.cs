@@ -9,6 +9,7 @@ using System.Reflection;
 /// 侧栏分享 OnShareClick：切页（日常 | 新手礼包码）+ 再点开始（主线程 Timer）。
 /// 月卡：2026-09 起改挂背包第 3 页（BackPackPanel.OpenMonthCard，活动 Id=19）；
 ///   日常流水线每人先开背包领月卡，领完关掉背包，再签到/在线。
+///   有公会的号在进下一个角色前，用魔币捐献（公会签到）最多 3 次。
 /// 礼包码协议：ActivityManager.SendActivity("CDKey兑换", uid, id=0, activityId=4, code)
 ///   （码含 "N_" 时改发 giftCode，与 Com_Cdkey 一致）。
 /// 不占用 OnApplicationPause / 百科，可与九动/抓宠/烧卡/加速并存。
@@ -33,7 +34,13 @@ public static class SeqChapterDailyClaim
     /// <summary>内置默认礼包码（无外部文件时使用）。</summary>
     private static readonly string[] DefaultNewbieGiftCodes =
     {
-        "mlbb0930",
+        "mlbb1121",
+        "VIP666",
+        "VIP777",
+        "VIP888",
+        "VIP999",
+        "MLBB666",
+        "MLBB777",
     };
 
     /// <summary>运行时列表：优先读 hotfixdata/seqchapter_gift_codes.txt（一行一个，# 注释）。</summary>
@@ -75,6 +82,11 @@ public static class SeqChapterDailyClaim
     private static int _itemUses;
     private static int _mailClaims;
     private static int _mailUidIndex;
+    private static int _guildSigns;
+    /// <summary>当前角色还要捐几次。-1 表示还没看过这个号。</summary>
+    private static int _guildLeft = -1;
+    private static int _guildWait;
+    private static string _guildUid = "";
     private static string _expectInfoType;
     private static string _expectUid;
 
@@ -150,6 +162,9 @@ public static class SeqChapterDailyClaim
     /// <summary>用道具之前：每个角色发一次「领取邮件」。</summary>
     private const int StMailPrep = 22;
     private const int StMailTick = 23;
+    /// <summary>有公会则魔币捐献，每个号最多 3 次。</summary>
+    private const int StGuildSign = 24;
+    private const int GuildSignTimes = 3;
 
     /// <summary>最近一次日常流水线给中控看的结果。进行中时文本为「进行中」。</summary>
     public static string ControlResultText = "";
@@ -475,6 +490,10 @@ public static class SeqChapterDailyClaim
         _itemUses = 0;
         _mailClaims = 0;
         _mailUidIndex = 0;
+        _guildSigns = 0;
+        _guildLeft = -1;
+        _guildWait = 0;
+        _guildUid = "";
         _uidIndex = 0;
         _state = StSendMonthInfo;
         _waitTicks = 0;
@@ -541,13 +560,64 @@ public static class SeqChapterDailyClaim
     /// <summary>仅扫背包用道具（原日常末尾步骤）；多角色与日常同一套 uid 收集。</summary>
     private static bool StartUseItemsPipeline()
     {
-        _uids = CollectUids();
-        if (_uids == null || _uids.Count == 0)
+        return BeginUseItems(CollectUids(), true);
+    }
+
+    /// <summary>集字失败或领完后调用。只扫给出的角色。已有流水线在跑则返回 false。</summary>
+    public static bool StartUseItemsForUids(IList uids)
+    {
+        Bootstrap();
+        if (_pipelineRunning || IsAnyCopyPipelineRunning())
         {
-            Tip("用道具：未找到角色");
             return false;
         }
 
+        var list = new List<string>();
+        if (uids != null)
+        {
+            foreach (var item in uids)
+            {
+                var uid = Convert.ToString(item);
+                if (!string.IsNullOrEmpty(uid))
+                {
+                    list.Add(uid);
+                }
+            }
+        }
+
+        return BeginUseItems(list, false);
+    }
+
+    /// <summary>用道具流水线是否还在跑。</summary>
+    public static bool IsUseItemsPipelineRunning()
+    {
+        return _pipelineRunning && _runningUseItems;
+    }
+
+    /// <summary>最近一次用道具实际使用次数。流水线结束后仍可读。</summary>
+    public static int GetLastUseItemCount()
+    {
+        return _itemUses;
+    }
+
+    private static bool BeginUseItems(List<string> uids, bool tipIfEmpty)
+    {
+        if (_pipelineRunning || IsAnyCopyPipelineRunning())
+        {
+            return false;
+        }
+
+        if (uids == null || uids.Count == 0)
+        {
+            if (tipIfEmpty)
+            {
+                Tip("用道具：未找到角色");
+            }
+
+            return false;
+        }
+
+        _uids = uids;
         _runningGift = false;
         _runningUseItems = true;
         _pipelineRunning = true;
@@ -571,9 +641,9 @@ public static class SeqChapterDailyClaim
         _tracePrevState = -1;
         _traceSameTicks = 0;
         _state = StUsePrep;
-        Tip(string.Format("用道具：开始 角色{0}个（{1}）", _uids.Count, _uidSource));
+        Tip(string.Format("用道具：开始 角色{0}个（{1}）", _uids.Count, tipIfEmpty ? _uidSource : "集字"));
         StartDailyTimer();
-        return true;
+        return _pipelineRunning && _runningUseItems;
     }
 
     private static string StateName(int state)
@@ -597,6 +667,7 @@ public static class SeqChapterDailyClaim
             case StUseTick: return "用道具";
             case StMailPrep: return "领邮件准备";
             case StMailTick: return "领邮件";
+            case StGuildSign: return "公会签到";
             case StDone: return "完成";
             case StGiftSend: return "发礼包码";
             case StGiftDone: return "礼包码完成";
@@ -796,10 +867,11 @@ public static class SeqChapterDailyClaim
         {
             TraceTip("整条流水线超时，强制结束");
             FinishDaily(string.Format(
-                "日常超时结束：签到{0} · 月卡{1} · 在线{2}档 · 邮件{3} · 用道具{4}次",
+                "日常超时结束：签到{0} · 月卡{1} · 在线{2}档 · 公会{3} · 邮件{4} · 用道具{5}次",
                 _signClaims,
                 _monthClaims,
                 _onlineClaims,
+                _guildSigns,
                 _mailClaims,
                 _itemUses));
             return;
@@ -848,7 +920,7 @@ public static class SeqChapterDailyClaim
 
                 if (_waitTicks >= WaitTicksMax)
                 {
-                    if (RetryOrSkip("等列表", StNextUid))
+                    if (RetryOrSkip("等列表", StGuildSign))
                     {
                         return;
                     }
@@ -1049,8 +1121,8 @@ public static class SeqChapterDailyClaim
             {
                 if (_onlineTitleId < 0)
                 {
-                    TraceTip("无在线活动→下一角色");
-                    _state = StNextUid;
+                    TraceTip("无在线活动→公会签到");
+                    _state = StGuildSign;
                     return;
                 }
 
@@ -1079,8 +1151,8 @@ public static class SeqChapterDailyClaim
 
                 if (_waitTicks >= WaitTicksMax)
                 {
-                    TraceTip("等在线信息超时→下一角色");
-                    _state = StNextUid;
+                    TraceTip("等在线信息超时→公会签到");
+                    _state = StGuildSign;
                 }
 
                 return;
@@ -1090,8 +1162,8 @@ public static class SeqChapterDailyClaim
                 if (_onlineClaimable == null || _onlineClaimIndex >= _onlineClaimable.Count)
                 {
                     _pendingInfo = null;
-                    TraceTip("在线档领完→下一角色");
-                    _state = StNextUid;
+                    TraceTip("在线档领完→公会签到");
+                    _state = StGuildSign;
                     return;
                 }
 
@@ -1109,6 +1181,74 @@ public static class SeqChapterDailyClaim
                     TraceTip(string.Format("在线档无效 aid={0} tier={1}", activityId, tierId));
                 }
 
+                return;
+            }
+            case StGuildSign:
+            {
+                if (_guildWait > 0)
+                {
+                    _guildWait--;
+                    return;
+                }
+
+                if (_uids == null || _uidIndex >= _uids.Count)
+                {
+                    _state = StNextUid;
+                    return;
+                }
+
+                var uid = _uids[_uidIndex];
+                if (!string.Equals(_guildUid, uid, StringComparison.Ordinal))
+                {
+                    _guildUid = uid;
+                    _guildLeft = -1;
+                }
+
+                if (_guildLeft < 0)
+                {
+                    if (!HasGuild(uid))
+                    {
+                        TraceTip("无公会→下一角色");
+                        _state = StNextUid;
+                        return;
+                    }
+
+                    var target = GuildSignTimes;
+                    var cap = ReadGuildDonateCap();
+                    if (cap > 0 && cap < target)
+                    {
+                        target = cap;
+                    }
+
+                    var already = ReadGuildCoinDonateTimes(uid);
+                    _guildLeft = already < 0 ? target : Math.Max(0, target - already);
+                    TraceTip(_guildLeft > 0
+                        ? "公会签到还要 " + _guildLeft + " 次"
+                        : "公会签到已满");
+                    if (_guildLeft <= 0)
+                    {
+                        _state = StNextUid;
+                        return;
+                    }
+                }
+
+                if (!SendGuildCoinDonate(uid))
+                {
+                    TraceTip("公会签到发送失败→下一角色");
+                    _state = StNextUid;
+                    return;
+                }
+
+                _guildLeft--;
+                _guildSigns++;
+                TraceTip("公会魔币签到 +" + _guildSigns);
+                if (_guildLeft <= 0)
+                {
+                    _state = StNextUid;
+                    return;
+                }
+
+                _guildWait = 2;
                 return;
             }
             case StNextUid:
@@ -1229,10 +1369,11 @@ public static class SeqChapterDailyClaim
                 else
                 {
                     FinishDaily(string.Format(
-                        "日常完成：签到{0} · 月卡{1} · 在线{2}档 · 邮件{3} · 用道具{4}次",
+                        "日常完成：签到{0} · 月卡{1} · 在线{2}档 · 公会{3} · 邮件{4} · 用道具{5}次",
                         _signClaims,
                         _monthClaims,
                         _onlineClaims,
+                        _guildSigns,
                         _mailClaims,
                         _itemUses));
                 }
@@ -2268,6 +2409,137 @@ public static class SeqChapterDailyClaim
         }
 
         return -1;
+    }
+
+    /// <summary>角色身上有公会名才捐。和官方 FamilyManager.Open 用的是同一个字段。</summary>
+    private static bool HasGuild(string uid)
+    {
+        try
+        {
+            var holder = FindType("PlayerDataHolder");
+            var getPlayer = holder?.GetMethod(
+                "GetPlayerFromUid",
+                BindingFlags.Public | BindingFlags.Static | BindingFlags.NonPublic);
+            var player = getPlayer?.Invoke(null, new object[] { uid });
+            if (player == null)
+            {
+                return false;
+            }
+
+            var name = Convert.ToString(GetMember(player, "familyName") ?? "") ?? "";
+            if (!string.IsNullOrEmpty(name))
+            {
+                return true;
+            }
+
+            return Convert.ToInt32(GetMember(player, "familyId") ?? 0) > 0;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>配置里的每日捐献上限。读不到就按 3 次发。</summary>
+    private static int ReadGuildDonateCap()
+    {
+        try
+        {
+            var mgr = GetManagerInstance("FamilyManager");
+            var cfg = GetMember(mgr, "BaseConfig") ?? GetMember(mgr, "FamilyCfg");
+            return Convert.ToInt32(GetMember(cfg, "DonateTimes") ?? 0);
+        }
+        catch
+        {
+            return 0;
+        }
+    }
+
+    /// <summary>
+    /// 公会界面已经开着时，读这个号的魔币捐献次数。
+    /// 界面没开、对不上号时返回 -1，调用方按满 3 次发，多出来的由服务器拒绝。
+    /// </summary>
+    private static int ReadGuildCoinDonateTimes(string uid)
+    {
+        try
+        {
+            object info = null;
+            var child = FindExistingUiChild("FamilyBankChildPanel");
+            info = GetMember(child, "m_Info");
+            if (info == null)
+            {
+                var panel = FindExistingUiPanel("FamilyMainPanel");
+                info = GetMember(panel, "m_Info");
+            }
+
+            if (info == null)
+            {
+                return -1;
+            }
+
+            var kuid = Convert.ToString(GetMember(info, "KUid") ?? "") ?? "";
+            if (!string.Equals(kuid, uid, StringComparison.Ordinal))
+            {
+                return -1;
+            }
+
+            var self = GetMember(info, "SelfInfo");
+            if (self == null)
+            {
+                return -1;
+            }
+
+            return Convert.ToInt32(GetMember(self, "CoinDonateTimes") ?? 0);
+        }
+        catch
+        {
+            return -1;
+        }
+    }
+
+    /// <summary>FamilyManager.SendFamily("捐献", 0, "魔币", "", "", 0, uid)。</summary>
+    private static bool SendGuildCoinDonate(string uid)
+    {
+        try
+        {
+            var mgr = GetManagerInstance("FamilyManager");
+            if (mgr == null || string.IsNullOrEmpty(uid))
+            {
+                return false;
+            }
+
+            MethodInfo send = null;
+            foreach (var m in mgr.GetType().GetMethods(
+                         BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
+            {
+                if (m.Name != "SendFamily")
+                {
+                    continue;
+                }
+
+                var ps = m.GetParameters();
+                if (ps.Length >= 7
+                    && ps[0].ParameterType == typeof(string)
+                    && ps[2].ParameterType == typeof(string)
+                    && ps[6].ParameterType == typeof(string))
+                {
+                    send = m;
+                    break;
+                }
+            }
+
+            if (send == null)
+            {
+                return false;
+            }
+
+            send.Invoke(mgr, new object[] { "捐献", 0, "魔币", "", "", 0, uid });
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     private static void SendActivity(string type, string uid, int id, int activityId)

@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import json
+import shutil
+import sys
 import time
 import uuid
 from pathlib import Path
@@ -404,6 +406,97 @@ def diagnose_bridge(
         "game_running": game_running,
         "state": st,
     }
+
+
+def _pid_running(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    if sys.platform == "win32":
+        import ctypes
+
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.OpenProcess(0x1000, False, pid)
+        if not handle:
+            return False
+        exit_code = ctypes.c_ulong()
+        ok = kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code))
+        kernel32.CloseHandle(handle)
+        return bool(ok) and exit_code.value == 259
+    try:
+        import os
+
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
+def _instance_pids(path: Path) -> list[int]:
+    pids: list[int] = []
+    pid_file = path / "pid.txt"
+    if pid_file.is_file():
+        try:
+            pids.append(int(pid_file.read_text(encoding="utf-8").strip()))
+        except (ValueError, OSError, UnicodeError):
+            pass
+    tail = path.name[5:] if path.name.startswith("inst_") else ""
+    try:
+        named = int(tail)
+    except ValueError:
+        named = 0
+    if named > 0 and named not in pids:
+        pids.append(named)
+    return pids
+
+
+def cleanup_dead_instances() -> int:
+    """删掉当前没有存活进程的历史实例目录，并清掉设置里对应的监控勾选。"""
+    root = DATA_DIR / "instances"
+    if not root.is_dir():
+        return 0
+    removed = 0
+    for path in list(root.iterdir()):
+        if not path.is_dir() or not path.name.startswith("inst_"):
+            continue
+        if any(_pid_running(pid) for pid in _instance_pids(path)):
+            continue
+        try:
+            shutil.rmtree(path)
+            removed += 1
+        except OSError:
+            pass
+    _drop_dead_watch_ids()
+    return removed
+
+
+def _drop_dead_watch_ids() -> None:
+    from .config import load_settings, save_settings
+
+    try:
+        cfg = load_settings()
+    except (OSError, json.JSONDecodeError, UnicodeError):
+        return
+    ids = cfg.get("central_watch_ids")
+    if not isinstance(ids, list) or not ids:
+        return
+    kept: list[str] = []
+    for raw in ids:
+        text = str(raw)
+        if text.startswith("inst_"):
+            try:
+                pid = int(text[5:])
+            except ValueError:
+                pid = 0
+            if not _pid_running(pid):
+                continue
+        kept.append(text)
+    if kept == [str(item) for item in ids]:
+        return
+    cfg["central_watch_ids"] = kept
+    try:
+        save_settings(cfg)
+    except OSError:
+        pass
 
 
 def find_live_instance(max_age_sec: float = 12.0) -> str | None:

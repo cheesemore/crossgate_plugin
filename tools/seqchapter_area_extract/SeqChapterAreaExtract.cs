@@ -6,13 +6,16 @@ using System.Reflection;
 /// <summary>
 /// 采集自动提取 DLL。部署为 hotfixdata/SeqChapterAreaExtract.dll.bytes
 /// 由助手面板「战斗」页开关；仅「护航战斗」模式每 30 场强制提取一轮。
-/// 「脚本」页「提取采集物」为开关：开启后立刻跑一轮，之后每 5 分钟再跑；单格多次仍满则跳过该格（不卡死、不因偶发失败关开关）。
-/// 不需要自动采集：对账号所有在线角色逐个请求采集数据，已采物品共 5 格，
-/// 单格达到 999 时对该格发 SendArea("取出物品到账号仓库", uid, index+1, pile) 提取到账号银行。
+/// 「脚本」页「提取采集物」为开关：开启后立刻把各格剩余全部提取，之后每 15 分钟再提一次。
+/// 关掉开关立刻停掉正在跑的这一轮。采集推送和战斗页 10 分钟兜底不会提前打开这轮。
+/// 不管堆叠多少都整格取出。窗口标题每秒显示距下次提取的倒计时。提不出的格子跳过，不关开关。
+/// 不需要自动采集：对账号所有在线角色逐个请求采集数据，已采物品共 5 格。
+/// 战斗页每 30 场仍只提满 999 的格子；脚本页每 15 分钟把格子里剩下的全部取出。
+/// 发包：SendArea("取出物品到账号仓库", uid, index+1, pile)。
 /// 节奏：状态机 + 主线程 Timer；按角色 uid 取数/提取（只改 SelectPlayerUid，不发头像切换）。
-/// 未满格立刻看下一格，不空转。每 tick 最多发 1 条协议。
+/// 空格子同一拍看完。回包到了就继续，不再固定多等。
 /// 角色覆盖：MultiInfo 在线角色（五开）→ 当前队伍 → 保底主角色。
-/// 触发：开启/立刻提取强制一轮；采集推送仅在空闲且冷却后排队；每 10 分钟兜底（总开关）。
+/// 触发：开启/立刻提取强制一轮；脚本循环只等满 15 分钟。战斗页总开关仍可被采集推送和 10 分钟兜底触发。
 /// </summary>
 public static class SeqChapterAreaExtract
 {
@@ -26,22 +29,22 @@ public static class SeqChapterAreaExtract
     private const int SlotCount = 5;
 
     /// <summary>节奏 tick 间隔（秒）。</summary>
-    private const float StepSec = 0.15f;
+    private const float StepSec = 0.05f;
 
-    /// <summary>发包后至少等待这么多 tick 再读回包（约 0.45s）。</summary>
-    private const int MinWaitAfterSendTicks = 3;
+    /// <summary>发包后至少等待这么多 tick 再读回包（约 0.05s）。缓存已清掉，回包一到就继续。</summary>
+    private const int MinWaitAfterSendTicks = 1;
 
-    /// <summary>等待服务端回推的最大 tick 数（约 3.6s；过短会把慢回包当失败）。</summary>
-    private const int WaitTicksMax = 24;
+    /// <summary>等待服务端回推的最大 tick 数（约 3s；过短会把慢回包当失败）。</summary>
+    private const int WaitTicksMax = 60;
 
-    /// <summary>切号后最少等这么多 tick 再取数（约 0.45s）。</summary>
-    private const int MinWaitSwitchTicks = 3;
+    /// <summary>切号后最少等这么多 tick 再取数（约 0.05s）。</summary>
+    private const int MinWaitSwitchTicks = 1;
 
-    /// <summary>切号等待上限（约 0.9s）。</summary>
-    private const int WaitSwitchMaxTicks = 6;
+    /// <summary>切号等待上限（约 0.2s）。</summary>
+    private const int WaitSwitchMaxTicks = 4;
 
-    /// <summary>获取多控后等待 tick（约 0.6s）。</summary>
-    private const int WaitMultiInfoTicks = 4;
+    /// <summary>获取多控后等待 tick（约 0.4s）。</summary>
+    private const int WaitMultiInfoTicks = 8;
 
     /// <summary>每个等待操作超时后再重发次数，之后跳过。</summary>
     private const int MaxOpRetries = 2;
@@ -52,8 +55,8 @@ public static class SeqChapterAreaExtract
     /// <summary>后台兜底扫描周期（毫秒）：10 分钟（战斗页总开关）。</summary>
     private const long ScanIntervalMs = 10 * 60 * 1000;
 
-    /// <summary>脚本页「提取采集物」循环间隔：5 分钟。</summary>
-    private const long ScriptLoopIntervalMs = 5 * 60 * 1000;
+    /// <summary>脚本页「提取采集物」循环间隔：15 分钟。</summary>
+    private const long ScriptLoopIntervalMs = 15 * 60 * 1000;
 
     /// <summary>连续多格跳过才 Tip 提醒；不再因此自动关开关（以前关开关太容易「总失败」）。</summary>
     private const int ScriptLoopWarnFails = 5;
@@ -64,7 +67,7 @@ public static class SeqChapterAreaExtract
     /// <summary>总开关。默认关闭；面板战斗页切换。</summary>
     public static volatile bool PipelineEnabled = false;
 
-    /// <summary>脚本页开关：开则立刻跑一轮，之后每 5 分钟再跑，直到手动关。</summary>
+    /// <summary>脚本页开关：开则立刻跑一轮，之后每 15 分钟再跑，直到手动关。</summary>
     public static volatile bool ScriptLoopEnabled = false;
 
     private static bool _bootstrapped;
@@ -91,6 +94,16 @@ public static class SeqChapterAreaExtract
     private static int _switchNextState;
     /// <summary>脚本循环期间单格跳过累计（本轮成功提取会清零；仅用于状态提示）。</summary>
     private static int _scriptExtractFailCount;
+    /// <summary>脚本页本轮：格子里有多少就全部取出，不等满 999。</summary>
+    private static bool _roundExtractAll;
+    /// <summary>中控一键采集提取：这一轮全部取出，但不打开每 15 分钟的循环。</summary>
+    private static bool _onceExtractAll;
+    /// <summary>中控一键采集删除：这一轮把有货的格子删掉，不打开循环。</summary>
+    private static bool _onceDeleteAll;
+    private static bool _roundDelete;
+    private static bool _thisRoundOnceAll;
+    private static bool _thisRoundDelete;
+    private static int _sentPile;
 
     private static bool _areaHooked;
     private static Action<object> _onAreaEvent;
@@ -137,6 +150,12 @@ public static class SeqChapterAreaExtract
         return _forceRun || _pipelineRunning || _state != StIdle;
     }
 
+    /// <summary>上一轮实际提取的格数。中控一键提取用来回报结果。</summary>
+    public static int GetLastExtractedCount()
+    {
+        return _extractedCount;
+    }
+
     public static void Bootstrap()
     {
         if (_bootstrapped)
@@ -176,7 +195,7 @@ public static class SeqChapterAreaExtract
         }
     }
 
-    /// <summary>脚本页「提取采集物」开/关。开：立刻一轮 + 每 5 分钟；关：停循环。</summary>
+    /// <summary>脚本页「提取采集物」开/关。开：立刻一轮 + 每 15 分钟；关：立刻停掉正在跑的这一轮。</summary>
     public static void SetScriptLoopEnabled(bool enable)
     {
         Bootstrap();
@@ -187,25 +206,21 @@ public static class SeqChapterAreaExtract
             EnsureTimer();
             _scriptExtractFailCount = 0;
             _forceRun = true;
-            _pendingEvent = true;
+            _pendingEvent = false;
             _lastSendMs = 0;
-            Tip("提取采集物已开启（每5分钟）");
+            Tip("提取采集物已开启（每15分钟，全部提取）");
         }
         else
         {
+            var busy = _state != StIdle || _pipelineRunning;
             _scriptExtractFailCount = 0;
-            if (!PipelineEnabled)
+            AbortScriptRound();
+            if (!IsBattlePipelineOn())
             {
-                // 无战斗页总开关时，停掉空闲兜底；进行中的一轮仍跑完
-                _forceRun = false;
-                _pendingEvent = false;
-                if (!_pipelineRunning && _state == StIdle)
-                {
-                    StopTimer();
-                }
+                StopTimer();
             }
 
-            Tip("提取采集物已关闭");
+            Tip(busy ? "提取采集物已停止" : "提取采集物已关闭");
         }
     }
 
@@ -241,22 +256,24 @@ public static class SeqChapterAreaExtract
     /// <summary>面板标题协调用：后缀，未开启返回空。</summary>
     public static string BuildTitleSuffix()
     {
-        if (ScriptLoopEnabled)
-        {
-            if (_scriptExtractFailCount > 0)
-            {
-                return "★提取采集★跳过" + _scriptExtractFailCount;
-            }
-
-            return "★提取采集★";
-        }
-
-        if (!IsBattlePipelineOn())
+        if (!ScriptLoopEnabled)
         {
             return "";
         }
 
-        return "★自动提取★" + _fullSlotCount + "格已满";
+        if (IsBusy())
+        {
+            return "★提取采集★提取中";
+        }
+
+        var leftMs = ScriptLoopIntervalMs - (NowMs() - _lastScanMs);
+        if (_lastScanMs <= 0 || leftMs < 0)
+        {
+            leftMs = 0;
+        }
+
+        var sec = (int)(leftMs / 1000);
+        return string.Format("★提取采集★ {0}:{1:00}", sec / 60, sec % 60);
     }
 
     /// <summary>标题/计数用：当前满格总数。</summary>
@@ -265,11 +282,37 @@ public static class SeqChapterAreaExtract
         return _fullSlotCount;
     }
 
-    /// <summary>立刻提取（兼容旧入口）：绕过冷却，强制开始一轮；返回当前已知满格数。</summary>
+    /// <summary>立刻提取（兼容旧入口）：绕过冷却，强制开始一轮满格提取；返回当前已知满格数。</summary>
     public static int ExtractNowFromUi()
     {
         Bootstrap();
         EnsureTimer();
+        _forceRun = true;
+        _pendingEvent = true;
+        _lastSendMs = 0;
+        return _fullSlotCount;
+    }
+
+    /// <summary>中控一键采集提取：有货的格子全部取出，只跑这一轮，不打开 15 分钟循环。</summary>
+    public static int ExtractAllOnceFromUi()
+    {
+        Bootstrap();
+        EnsureTimer();
+        _onceExtractAll = true;
+        _onceDeleteAll = false;
+        _forceRun = true;
+        _pendingEvent = true;
+        _lastSendMs = 0;
+        return _fullSlotCount;
+    }
+
+    /// <summary>中控一键采集删除：有货的格子全部删除，只跑这一轮，不打开 15 分钟循环。</summary>
+    public static int DeleteAllOnceFromUi()
+    {
+        Bootstrap();
+        EnsureTimer();
+        _onceDeleteAll = true;
+        _onceExtractAll = false;
         _forceRun = true;
         _pendingEvent = true;
         _lastSendMs = 0;
@@ -385,6 +428,17 @@ public static class SeqChapterAreaExtract
 
         try
         {
+            if (ShouldAbortScriptRound())
+            {
+                AbortScriptRound();
+                if (!IsBattlePipelineOn())
+                {
+                    StopTimer();
+                }
+
+                return;
+            }
+
             StepExtract();
         }
         catch
@@ -397,29 +451,113 @@ public static class SeqChapterAreaExtract
 
     private static void StepExtract()
     {
+        for (var hop = 0; hop < 16; hop++)
+        {
+            var before = _state;
+            StepExtractOnce();
+            if (_state == before || !CanPumpState(_state))
+            {
+                return;
+            }
+        }
+    }
+
+    /// <summary>不需要等回包的状态同一拍接着跑。发包后的等待状态停在这一拍。</summary>
+    private static bool CanPumpState(int state)
+    {
+        return state == StIdle || state == StCollect || state == StCheckSlot
+               || state == StAdvanceSlot || state == StNextUid || state == StRequestData
+               || state == StExtract || state == StDone;
+    }
+
+    private static bool ShouldAbortScriptRound()
+    {
+        if (ScriptLoopEnabled || _state == StIdle)
+        {
+            return false;
+        }
+
+        return _roundExtractAll && !_thisRoundOnceAll && !_thisRoundDelete;
+    }
+
+    /// <summary>停掉正在跑的遍历，并切回开始时的角色。</summary>
+    private static void AbortScriptRound()
+    {
+        if (!string.IsNullOrEmpty(_homeUid))
+        {
+            try
+            {
+                if (!IsSelectUid(_homeUid))
+                {
+                    SendSwitchChar(_homeUid);
+                }
+            }
+            catch
+            {
+                // ignore
+            }
+        }
+
+        _pipelineRunning = false;
+        _forceRun = false;
+        _pendingEvent = false;
+        _state = StIdle;
+        _uids = null;
+        _switchTargetUid = null;
+        _waitTicks = 0;
+        _pauseLeft = 0;
+        _roundExtractAll = false;
+        _roundDelete = false;
+        _thisRoundOnceAll = false;
+        _thisRoundDelete = false;
+        _onceExtractAll = false;
+        _onceDeleteAll = false;
+    }
+
+    private static void StepExtractOnce()
+    {
         switch (_state)
         {
             case StIdle:
             {
                 var now = NowMs();
                 var scriptDue = ScriptLoopEnabled
+                                && _lastScanMs > 0
                                 && now - _lastScanMs >= ScriptLoopIntervalMs;
-                var pipelineDue = IsBattlePipelineOn()
-                                  && (_uids == null && now - _lastScanMs >= ScanIntervalMs);
-                var due = _pendingEvent || _forceRun || scriptDue || pipelineDue;
-                if (!due)
+                if (ScriptLoopEnabled)
                 {
-                    return;
+                    // 倒计时没到就清掉采集推送，避免没满 15 分钟又遍历一轮
+                    if (!_forceRun && !scriptDue)
+                    {
+                        _pendingEvent = false;
+                        return;
+                    }
                 }
-
-                // 采集推送只排队；面板强制 / 脚本循环到期 / 立刻提取可绕过冷却
-                if (!_forceRun && !scriptDue && now - _lastSendMs < ExtractCooldownMs)
+                else
                 {
-                    return;
+                    var pipelineDue = IsBattlePipelineOn()
+                                      && _uids == null
+                                      && now - _lastScanMs >= ScanIntervalMs;
+                    var due = _pendingEvent || _forceRun || pipelineDue;
+                    if (!due)
+                    {
+                        return;
+                    }
+
+                    if (!_forceRun && now - _lastSendMs < ExtractCooldownMs)
+                    {
+                        return;
+                    }
                 }
 
                 _forceRun = false;
                 _pendingEvent = false;
+                _thisRoundDelete = _onceDeleteAll;
+                _roundDelete = _onceDeleteAll;
+                _thisRoundOnceAll = _onceExtractAll;
+                _roundExtractAll = ScriptLoopEnabled || _onceExtractAll || _onceDeleteAll;
+                _onceExtractAll = false;
+                _onceDeleteAll = false;
                 _pipelineRunning = true;
                 _state = StCollect;
                 return;
@@ -519,7 +657,8 @@ public static class SeqChapterAreaExtract
 
                 var uid = _uids[_uidIndex];
                 var pile = ReadSlotPile(uid, _slotIndex);
-                if (pile >= FullPile)
+                var take = _roundExtractAll ? pile > 0 : pile >= FullPile;
+                if (take)
                 {
                     _fullSlotCount++;
                     _attempt = 0;
@@ -534,13 +673,18 @@ public static class SeqChapterAreaExtract
             {
                 var uid = _uids[_uidIndex];
                 var pile = ReadSlotPile(uid, _slotIndex);
-                if (pile < FullPile)
+                var take = _roundExtractAll ? pile > 0 : pile >= FullPile;
+                if (!take)
                 {
                     _state = StAdvanceSlot;
                     return;
                 }
 
-                if (SendTakeOutToAccountBank(uid, _slotIndex, pile))
+                _sentPile = pile;
+                var sent = _roundDelete
+                    ? SendDeleteItem(uid, _slotIndex)
+                    : SendTakeOutToAccountBank(uid, _slotIndex, pile);
+                if (sent)
                 {
                     _lastSendMs = NowMs();
                 }
@@ -574,6 +718,33 @@ public static class SeqChapterAreaExtract
                         else
                         {
                             OnScriptExtractSlotSkipped(uid, _slotIndex, "无回包");
+                            _state = StAdvanceSlot;
+                        }
+                    }
+
+                    return;
+                }
+
+                if (_roundExtractAll)
+                {
+                    if (cur <= 0)
+                    {
+                        _extractedCount++;
+                        _scriptExtractFailCount = 0;
+                        _state = StAdvanceSlot;
+                        return;
+                    }
+
+                    if (_waitTicks >= WaitTicksMax || (cur >= 0 && cur < _sentPile))
+                    {
+                        _attempt++;
+                        if (_attempt < MaxAttemptsPerSlot)
+                        {
+                            _state = StExtract;
+                        }
+                        else
+                        {
+                            OnScriptExtractSlotSkipped(uid, _slotIndex, "还有剩余");
                             _state = StAdvanceSlot;
                         }
                     }
@@ -655,14 +826,29 @@ public static class SeqChapterAreaExtract
                 _switchTargetUid = null;
                 if (_extractedCount > 0)
                 {
-                    Tip("自动提取：本轮提取 " + _extractedCount + " 格到账号银行");
+                    Tip(_thisRoundDelete
+                        ? "一键采集删除：删除 " + _extractedCount + " 格"
+                        : _thisRoundOnceAll
+                        ? "一键采集提取：提取 " + _extractedCount + " 格到账号银行"
+                        : ScriptLoopEnabled
+                            ? "提取采集物：本轮提取 " + _extractedCount + " 格到账号银行"
+                            : "自动提取：本轮提取 " + _extractedCount + " 格到账号银行");
                 }
-                else if (ScriptLoopEnabled)
+                else if (ScriptLoopEnabled && !_thisRoundDelete)
                 {
-                    Tip("提取采集物：本轮无满格可提");
+                    Tip("提取采集物：本轮没有可提取");
                 }
 
+                _thisRoundOnceAll = false;
+                _thisRoundDelete = false;
+                _roundDelete = false;
+
                 _state = StIdle;
+                if (!IsPipelineActive())
+                {
+                    StopTimer();
+                }
+
                 return;
             }
         }
@@ -724,6 +910,7 @@ public static class SeqChapterAreaExtract
         {
             _lastScanMs = NowMs();
             _pipelineRunning = false;
+            _thisRoundOnceAll = false;
             _state = StIdle;
             return;
         }
@@ -1046,6 +1233,31 @@ public static class SeqChapterAreaExtract
         return true;
     }
 
+    /// <summary>对齐面板删除：SendArea("删除物品", uid, index+1)。</summary>
+    private static bool SendDeleteItem(string uid, int index)
+    {
+        var cm = GetManagerInstance("CollectionManager");
+        if (cm == null)
+        {
+            return false;
+        }
+
+        var send = FindMethod(cm.GetType(), "SendArea",
+            new[] { typeof(string), typeof(string), typeof(int), typeof(int), typeof(int), typeof(int) });
+        if (send == null)
+        {
+            send = FindMethodByParams(cm.GetType(), "SendArea", 6);
+        }
+
+        if (send == null)
+        {
+            return false;
+        }
+
+        send.Invoke(cm, new object[] { "删除物品", uid, index + 1, 0, -1, 0 });
+        return true;
+    }
+
     // ---------------- 角色收集（同日常 CollectUids） ----------------
 
     private static List<string> CollectUids()
@@ -1211,7 +1423,12 @@ public static class SeqChapterAreaExtract
             return;
         }
 
-        // 仅排队；仍受 ExtractCooldownMs 约束（面板强制用 _forceRun）
+        // 脚本页循环只认 15 分钟。采集推送提前开一轮，标题倒计时还没到就会开始遍历。
+        if (ScriptLoopEnabled)
+        {
+            return;
+        }
+
         _pendingEvent = true;
     }
 

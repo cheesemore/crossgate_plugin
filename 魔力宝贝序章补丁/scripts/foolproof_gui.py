@@ -70,11 +70,17 @@ DRAGON_LOOP_PACK = _detect_dragon_loop_pack()
 
 
 def _detect_advanced_pack() -> bool:
-    # 高阶版：战斗页显示「圣骑士魔剑士」并默认开启。融合版没有这个标记。
+    # 高阶版标记。这个标记不打开圣骑士魔剑士。
     return _has_flag("高阶版.flag", "ADVANCED_PACK")
 
 
-ADVANCED_PACK = _detect_advanced_pack()
+def _detect_self_use_pack() -> bool:
+    # 自用版：私有脚本、百人记录保留，跳过动画默认开。
+    return _has_flag("自用.flag", "SELF_USE_PACK")
+
+
+SELF_USE_PACK = _detect_self_use_pack()
+ADVANCED_PACK = _detect_advanced_pack() or SELF_USE_PACK
 
 
 def show_popup(title: str, text: str, *, error: bool = False) -> None:
@@ -96,6 +102,8 @@ def show_popup(title: str, text: str, *, error: bool = False) -> None:
 
 
 def _profile_title() -> str:
+    if SELF_USE_PACK:
+        return "傻瓜补丁（自用版）"
     if ADVANCED_PACK:
         return "傻瓜补丁（高阶版）"
     return "傻瓜补丁（融合版）"
@@ -133,6 +141,7 @@ def run_auto() -> int:
             apply_frameskip=apply_frameskip,
             inject_bridge=inject_bridge,
             advanced=ADVANCED_PACK,
+            self_use=SELF_USE_PACK,
             on_log=lambda line: print(line, flush=True),
         )
         detail = "\n".join(msgs[-8:]) if msgs else "补丁已打好。"
@@ -168,7 +177,7 @@ class FoolproofApp(tk.Tk):
         )
         ttk.Button(row, text="浏览…", command=self.browse).pack(side=tk.LEFT)
 
-        pack_name = "高阶版" if ADVANCED_PACK else "融合版"
+        pack_name = "自用版" if SELF_USE_PACK else ("高阶版" if ADVANCED_PACK else "融合版")
         tip = (
             f"本包：傻瓜补丁·{pack_name}\n"
             f"· 侧栏「百科」→ 助手面板，战斗模式：{_panel_modes_tip()}\n"
@@ -181,8 +190,9 @@ class FoolproofApp(tk.Tk):
             "· 脚本页「立刻提取采集物」可手动触发一次\n"
             "· 分享改日常、礼包码默认带上\n"
             + (
-                "· 「圣骑士魔剑士」：战斗页显示该按钮，打补丁后默认开启，面板内可关；大乱斗/PVP 会强制关\n"
-                if ADVANCED_PACK
+                "· 自用：私有脚本和百人记录保留；跳过动画默认开\n"
+                "· 「圣骑士魔剑士」：战斗页显示，打补丁后默认关闭，需要手动打开；大乱斗/PVP 会强制关\n"
+                if SELF_USE_PACK
                 else ""
             )
             + "· 「启动动画预览」使用上方游戏目录读取资源（需已填对目录）\n"
@@ -408,7 +418,7 @@ class FoolproofApp(tk.Tk):
                 f"{_profile_title()}",
                 "包内未找到「中控.exe」。\n\n"
                 "中控需在新版傻瓜补丁包中随附（发布时已内置）。\n"
-                "也可直接运行开发目录：序章中控\\scripts\\central_control_gui.py",
+                "也可直接运行开发目录：序章中控-升级版\\scripts\\central_control_gui.py",
             )
             return
         try:
@@ -439,7 +449,7 @@ class FoolproofApp(tk.Tk):
             scripts = Path(__file__).resolve().parent
             cands.extend(
                 [
-                    scripts.parent.parent / "序章中控" / "scripts" / "central_control_gui.py",
+                    scripts.parent.parent / "序章中控-升级版" / "scripts" / "central_control_gui.py",
                 ]
             )
         return [p for p in cands if p.is_file()]
@@ -655,6 +665,7 @@ class FoolproofApp(tk.Tk):
                     apply_frameskip=bool(self.apply_frameskip_var.get()),
                     inject_bridge=bool(self.inject_bridge_var.get()),
                     advanced=ADVANCED_PACK,
+                    self_use=SELF_USE_PACK,
                     on_log=on_log,
                 )
                 self.after(0, lambda: self._set_progress("", done=True))

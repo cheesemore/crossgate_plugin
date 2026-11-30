@@ -36,16 +36,16 @@ from assistant_common.single_instance import ensure_single_instance  # noqa: E40
 
 APP_TITLE = "新序章多开器"
 
-# 自动分窗：每列最多 10 个，阶梯 80px；第 11 个起右移 1200px。一次最多 20 个。
+# 自动分窗：每列最多 10 个，阶梯 80px；第 11 个起右移 600px。一次最多 30 个。
 TILE_STEP_PX = 80
-TILE_COL_OFFSET_PX = 1200
+TILE_COL_OFFSET_PX = 600
 TILE_PER_COL = 10
-TILE_MAX_WINDOWS = 20
+TILE_MAX_WINDOWS = 30
 TILE_WAIT_HWND_SEC = 45
 
 
 def _tile_xy(index: int) -> tuple[int, int]:
-    """index 从 0 起：第 1 个 (0,0)，第 2 个 (80,80)…；第 11 个 (1200,0)。"""
+    """index 从 0 起：第 1 个 (0,0)，第 2 个 (80,80)…；第 11 个 (600,0)。"""
     col = index // TILE_PER_COL
     row = index % TILE_PER_COL
     return col * TILE_COL_OFFSET_PX + row * TILE_STEP_PX, row * TILE_STEP_PX
@@ -258,7 +258,7 @@ class MultiLauncherApp:
         )
         ttk.Checkbutton(
             tile_frm,
-            text="自动分窗（批量启动后阶梯摆窗：第1个左上角，之后每次 +80,+80；第11个起右移1200px；最多一次20个）",
+            text="自动分窗（批量启动后阶梯摆窗：第1个左上角，之后每次 +80,+80；第11个起右移600px；最多一次30个）",
             variable=self.auto_tile_var,
             command=self._persist_auto_tile,
         ).pack(anchor=tk.W)
