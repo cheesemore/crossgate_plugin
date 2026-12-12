@@ -2,7 +2,7 @@ namespace CrossgateMod.Patcher;
 
 internal static class HotfixSize
 {
-    public const int Expected = 8_491_520;
+    public const int Expected = 8_605_184;
 
     public static int Require(byte[] data, string label = "源文件")
     {

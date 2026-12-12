@@ -291,6 +291,11 @@ public static partial class SeqChapterTestUi
             StopRelicLoop("已切换到重阳活动");
         }
 
+        if (_illusionActive)
+        {
+            StopIllusionLoop("已切换到重阳活动");
+        }
+
         if (!IsLocalCaptain())
         {
             Tip("重阳活动：只有队长可以发起");

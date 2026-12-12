@@ -25,9 +25,12 @@ PARTIALCONFIG_STREAMING_REL = Path(DATA_DIR) / "StreamingAssets" / "partialconfi
 KEEP_CHANNELS = frozenset({"1100", "1102"})
 DEFAULT_CHANNEL = "1101"
 OLD_HOTFIX_SIZE = 6_879_744
-EXPECTED_SIZE = 8_491_520
+EXPECTED_SIZE = 8_605_184
 PATCHER_TIMEOUT_SEC = 180
 KNOWN_OLD_SIZES: dict[int, str] = {
+    8_604_672: "自动标记：更新前旧版",
+    8_525_824: "自动标记：更新前旧版",
+    8_491_520: "自动标记：更新前旧版",
     8_477_184: "自动标记：更新前旧版",
     8_478_720: "自动标记：更新前旧版",
     8_154_112: "自动标记：更新前旧版",

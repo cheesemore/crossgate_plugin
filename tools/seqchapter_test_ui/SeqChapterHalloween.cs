@@ -469,6 +469,11 @@ public static partial class SeqChapterTestUi
             StopRelicLoop("已切换到万圣活动");
         }
 
+        if (_illusionActive)
+        {
+            StopIllusionLoop("已切换到万圣活动");
+        }
+
         if (_chongyangActive)
         {
             StopChongyang("已切换到万圣活动");

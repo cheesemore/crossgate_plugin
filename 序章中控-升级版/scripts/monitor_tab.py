@@ -142,8 +142,12 @@ def _collect_rows(
         last_end = int(st.get("escort_last_end_unix") or 0)
         stop = str(st.get("escort_stop") or "")
         flag = str(st.get("phase") or "")
-        if hung and pid in hung:
+        loop = str(st.get("loop_script") or "").strip()
+        window_hung = bool(hung and pid in hung)
+        if window_hung:
             flag = "窗口无响应"
+        elif loop:
+            flag = loop
         elif stop:
             flag = "停战 " + stop
         elif escort:
@@ -154,7 +158,7 @@ def _collect_rows(
                 flag = f"卡住 {int(age)}s 无战斗结束"
                 alerts.append((iid, name or iid, flag))
         script = str(st.get("script_run") or "")
-        if script and flag in ("in_game", ""):
+        if not window_hung and not loop and script and flag in ("in_game", ""):
             flag = script
         rows.append(
             {

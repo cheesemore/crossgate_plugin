@@ -815,7 +815,18 @@ public static partial class SeqChapterTestUi
 
     private static bool TryTradeSendPutPets(int petIndex)
     {
-        if (petIndex < 0)
+        var list = new List<int>();
+        if (petIndex >= 0)
+        {
+            list.Add(petIndex);
+        }
+
+        return TryTradeSendPutPetList(list);
+    }
+
+    private static bool TryTradeSendPutPetList(List<int> indexes)
+    {
+        if (indexes == null || indexes.Count == 0)
         {
             return false;
         }
@@ -828,23 +839,51 @@ public static partial class SeqChapterTestUi
                 return false;
             }
 
-            var tradeList = Activator.CreateInstance(listType);
-            SetMember(tradeList, "Type", 2);
             var indexProp = listType.GetProperty("Index", BindingFlags.Public | BindingFlags.Instance);
-            var indexObj = indexProp?.GetValue(tradeList, null);
-            if (indexObj == null)
+            if (indexProp == null)
             {
                 return false;
             }
 
-            var add = indexObj.GetType().GetMethod("Add", new[] { typeof(int) });
-            if (add == null)
+            var put = 0;
+            for (var i = 0; i < indexes.Count; i++)
+            {
+                if (indexes[i] < 0)
+                {
+                    continue;
+                }
+
+                var one = Activator.CreateInstance(listType);
+                SetMember(one, "Type", 2);
+                var oneIndex = indexProp.GetValue(one, null);
+                if (oneIndex == null)
+                {
+                    return false;
+                }
+
+                var oneAdd = oneIndex.GetType().GetMethod("Add", new[] { typeof(int) });
+                if (oneAdd == null)
+                {
+                    return false;
+                }
+
+                oneAdd.Invoke(oneIndex, new object[] { indexes[i] });
+                if (!TryTradeSendRaw("增加商品", null, TradeSelfUid(), one))
+                {
+                    return false;
+                }
+
+                WriteLog("player-trade put pet slot=" + indexes[i]);
+                put++;
+            }
+
+            if (put == 0)
             {
                 return false;
             }
 
-            add.Invoke(indexObj, new object[] { petIndex });
-            return TryTradeSendRaw("增加商品", null, TradeSelfUid(), tradeList);
+            WriteLog("player-trade put pets n=" + put);
+            return true;
         }
         catch (Exception ex)
         {

@@ -73,7 +73,7 @@ public static partial class SeqChapterTestUi
             return "请填写道具名";
         }
 
-        if (_junkDropActive || _openBookActive || _gem6Active || _itemDistActive || _enchantStoneActive)
+        if (_junkDropActive || _openBookActive || _gem6Active || _itemDistActive || _enchantStoneActive || _storeItemActive)
         {
             SetControlResult(false, title + " 请先停其它脚本");
             return "请先停其它脚本";

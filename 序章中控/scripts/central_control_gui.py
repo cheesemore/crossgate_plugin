@@ -46,6 +46,7 @@ from assistant_common.accounts import (  # noqa: E402
 from assistant_common.config import get_game_root, load_settings, save_settings, set_game_root  # noqa: E402
 from assistant_common.escort_tab import EscortTab, list_red_targets  # noqa: E402
 from assistant_common.shop_tab import ShopTab  # noqa: E402
+from assistant_common.craft_tab import CraftTab  # noqa: E402
 from assistant_common.nav_tab import NavTab  # noqa: E402
 from assistant_common.skill_tab import SkillTab  # noqa: E402
 from assistant_common.guild_cycle_tab import GuildCycleTab  # noqa: E402
@@ -296,13 +297,9 @@ class CentralControlApp:
         tab_nav = ttk.Frame(notebook, padding=8)
         tab_skill = ttk.Frame(notebook, padding=8)
         tab_guild = ttk.Frame(notebook, padding=8)
-        tab_stow = ttk.Frame(notebook, padding=8)
-        tab_stow2 = ttk.Frame(notebook, padding=8)
         notebook.add(tab_multi, text="多开")
         notebook.add(tab_watch, text="监视")
         notebook.add(tab_cmd, text="指令")
-        tab_gather = ttk.Frame(notebook, padding=8)
-        notebook.add(tab_gather, text="一键采集")
         notebook.add(tab_trade, text="交易")
         notebook.add(tab_dist, text="分发")
         notebook.add(tab_pet_trade, text="宠装交易")
@@ -314,6 +311,8 @@ class CentralControlApp:
         notebook.add(tab_escort, text="护航")
         tab_shop = ttk.Frame(notebook, padding=8)
         notebook.add(tab_shop, text="商店")
+        tab_craft = ttk.Frame(notebook, padding=8)
+        notebook.add(tab_craft, text="制造")
         self._summon_tab = None
         if INCLUDE_SUMMON_TAB:
             tab_summon = ttk.Frame(notebook, padding=8)
@@ -324,15 +323,17 @@ class CentralControlApp:
         notebook.add(tab_guild, text="加签退公会")
         self.guild_cycle_panel = None
         self._guild_cycle_tab_index = notebook.index(tab_guild)
+        tab_stow = ttk.Frame(notebook, padding=4)
+        notebook.add(tab_stow, text="偷渡")
+        self._stow_book = ttk.Notebook(tab_stow)
+        self._stow_book.pack(fill=tk.BOTH, expand=True)
+        self._tab_stow_ke = ttk.Frame(self._stow_book, padding=8)
+        self._tab_stow_hill = ttk.Frame(self._stow_book, padding=8)
+        self._stow_book.add(self._tab_stow_ke, text="偷渡柯村")
+        self._stow_book.add(self._tab_stow_hill, text="偷渡半山8")
+        self._stow_tab_index = notebook.index(tab_stow)
         self.stowaway_panel = None
         self.stowaway2_panel = None
-        self._stow_tab_index = -1
-        self._stow2_tab_index = -1
-        if INCLUDE_PRIVATE_SCRIPTS:
-            notebook.add(tab_stow, text="偷渡(私有)")
-            notebook.add(tab_stow2, text="偷渡2(私有)")
-            self._stow_tab_index = notebook.index(tab_stow)
-            self._stow2_tab_index = notebook.index(tab_stow2)
         self._notebook = notebook
 
         ttk.Label(
@@ -397,6 +398,9 @@ class CentralControlApp:
             ("ore_bar", "交换矿条", False),
             ("area_extract_once", "一键采集提取", False),
             ("area_delete_once", "一键采集删除", False),
+            ("gather_wood", "木", False),
+            ("gather_hunt", "猎", False),
+            ("gather_mine", "矿", False),
             ("dojo", "百人", False),
             ("hell", "噩梦百人", False),
             ("crystal", "自动打挑战（慎用）", False),
@@ -438,6 +442,7 @@ class CentralControlApp:
             ("stop_enc", "停止遇敌", False),
             ("fast_punch", "一键打卡", False),
             ("switch_line", "一键换线", False),
+            ("store_item", "存物品", False),
             ("save", "存钱", False),
             ("split_gold", "分钱", False),
             ("coin_box", "魔币换箱（慎用）", False),
@@ -490,6 +495,9 @@ class CentralControlApp:
         self.item_distribute_use_var = tk.BooleanVar(value=_dist_use_on)
         self.named_item_keyword_var = tk.StringVar(
             value=str(_cfg0.get("central_named_item_keyword") or "")
+        )
+        self.store_item_keyword_var = tk.StringVar(
+            value=str(_cfg0.get("central_store_item_keyword") or "")
         )
         self.gift_code_var = tk.StringVar(
             value=str(_cfg0.get("central_gift_code") or "")
@@ -594,6 +602,18 @@ class CentralControlApp:
             text="队长",
             variable=self.named_use_captain_var,
             command=self._save_named_use_captain,
+        )
+        _store_cap_raw = _cfg0.get("central_store_item_captain", False)
+        if isinstance(_store_cap_raw, str):
+            _store_cap_on = _store_cap_raw.strip().lower() in ("1", "true", "yes")
+        else:
+            _store_cap_on = bool(_store_cap_raw)
+        self.store_item_captain_var = tk.BooleanVar(value=_store_cap_on)
+        self.store_item_captain_check = ttk.Checkbutton(
+            self.cmd_param,
+            text="队长",
+            variable=self.store_item_captain_var,
+            command=self._save_store_item_captain,
         )
         _claim_raw = _cfg0.get("central_guild_claim_award", False)
         if isinstance(_claim_raw, str):
@@ -748,7 +768,6 @@ class CentralControlApp:
         self._build_pet_view_tab(tab_pet_view)
         self._build_baptism_view_tab(tab_baptism)
         self._build_gold_pet_tab(tab_gold_pet)
-        self._build_gather_tab(tab_gather)
         self.monitor = MonitorTab(tab_watch, self.root)
         self.escort_panel = EscortTab(
             tab_escort,
@@ -764,6 +783,7 @@ class CentralControlApp:
             self.monitor,
             self._cmd_gap_seconds,
         )
+        self.craft_panel = CraftTab(tab_craft, self.root, self.monitor)
         if self._summon_tab is not None:
             self._build_summon_tab(self._summon_tab)
         self.nav_panel = NavTab(
@@ -783,9 +803,9 @@ class CentralControlApp:
         )
         watch_ids = lambda: set(getattr(self.monitor, "_watch", set()) or set())
         self.guild_cycle_panel = GuildCycleTab(tab_guild, self.root, watch_ids)
-        if INCLUDE_PRIVATE_SCRIPTS:
-            self.stowaway_panel = StowawayTab(tab_stow, self.root, watch_ids)
-            self.stowaway2_panel = Stowaway2Tab(tab_stow2, self.root, watch_ids)
+        self.stowaway_panel = StowawayTab(self._tab_stow_ke, self.root, watch_ids)
+        self.stowaway2_panel = Stowaway2Tab(self._tab_stow_hill, self.root, watch_ids)
+        self._stow_book.bind("<<NotebookTabChanged>>", self._on_notebook_tab)
         notebook.bind("<<NotebookTabChanged>>", self._on_notebook_tab)
 
         path_frm = ttk.LabelFrame(tab_multi, text="游戏目录", padding=8)
@@ -916,7 +936,7 @@ class CentralControlApp:
             idx = self._notebook.index(self._notebook.select())
         except tk.TclError:
             return
-        # 0 多开 · 1 监视 · 2 指令 · 3 交易 · 4 分发 · 5 宠装交易 · 6 宠装查看 · 7 护航 · 8 一键导航 · 9 技能管理 · 之后是私有偷渡
+        # 0 多开 · 1 监视 · 2 指令 · 3 交易 · 4 分发 · 5 宠装交易 · 6 宠装查看 · 7 护航 · 8 一键导航 · 9 技能管理 · 偷渡在后面
         self.monitor.set_active(idx == 1)
         tab_text = ""
         try:
@@ -932,10 +952,7 @@ class CentralControlApp:
         self.skill_panel.set_active(idx == 10)
         if self.guild_cycle_panel is not None:
             self.guild_cycle_panel.set_active(idx == self._guild_cycle_tab_index)
-        if self.stowaway_panel is not None:
-            self.stowaway_panel.set_active(idx == self._stow_tab_index)
-        if self.stowaway2_panel is not None:
-            self.stowaway2_panel.set_active(idx == self._stow2_tab_index)
+        self._sync_stow_panels(idx)
 
     def _set_status(self, text: str) -> None:
         self.root.after(0, lambda: self.status_var.set(text))
@@ -1812,6 +1829,7 @@ class CentralControlApp:
         self.escort_compose_check.pack_forget()
         self.month_card_repair_check.pack_forget()
         self.named_use_captain_check.pack_forget()
+        self.store_item_captain_check.pack_forget()
         self.guild_claim_check.pack_forget()
         self.bag_expand_hammer_check.pack_forget()
         self.save_gold_captain_take_check.pack_forget()
@@ -1854,6 +1872,14 @@ class CentralControlApp:
     def _save_named_use_captain(self) -> None:
         cfg = load_settings()
         cfg["central_named_use_captain"] = bool(self.named_use_captain_var.get())
+        try:
+            save_settings(cfg)
+        except OSError:
+            pass
+
+    def _save_store_item_captain(self) -> None:
+        cfg = load_settings()
+        cfg["central_store_item_captain"] = bool(self.store_item_captain_var.get())
         try:
             save_settings(cfg)
         except OSError:
@@ -1943,6 +1969,14 @@ class CentralControlApp:
             self.cmd_layer_entry.configure(textvariable=self.named_item_keyword_var)
             if not self.named_use_captain_check.winfo_ismapped():
                 self.named_use_captain_check.pack(side=tk.LEFT, padx=(8, 0))
+            if not self.cmd_param.winfo_ismapped():
+                self.cmd_param.pack(side=tk.BOTTOM, fill=tk.X, pady=(8, 0))
+            return
+        if key == "store_item":
+            self.cmd_param_label.configure(text="道具名(含)")
+            self.cmd_layer_entry.configure(textvariable=self.store_item_keyword_var)
+            if not self.store_item_captain_check.winfo_ismapped():
+                self.store_item_captain_check.pack(side=tk.LEFT, padx=(8, 0))
             if not self.cmd_param.winfo_ismapped():
                 self.cmd_param.pack(side=tk.BOTTOM, fill=tk.X, pady=(8, 0))
             return
@@ -2093,6 +2127,12 @@ class CentralControlApp:
             self.broadcast_area_extract_once()
         elif key == "area_delete_once":
             self.broadcast_area_delete_once()
+        elif key == "gather_wood":
+            self.start_area_gather(0)
+        elif key == "gather_hunt":
+            self.start_area_gather(1)
+        elif key == "gather_mine":
+            self.start_area_gather(2)
         elif key == "dojo":
             self.broadcast_dojo()
         elif key == "hell":
@@ -2143,6 +2183,8 @@ class CentralControlApp:
             self.broadcast_named_drop()
         elif key == "named_use":
             self.broadcast_named_use()
+        elif key == "store_item":
+            self.broadcast_store_item()
         elif key == "month_card":
             self.broadcast_month_card()
         elif key == "pet_equip_pipe":
@@ -2422,6 +2464,22 @@ class CentralControlApp:
             return
         self._broadcast_script("丢弃指定道具（慎用）", "named_drop", {"keyword": keyword})
 
+    def broadcast_store_item(self) -> None:
+        keyword = (self.store_item_keyword_var.get() or "").strip()
+        if not keyword:
+            messagebox.showwarning("没有道具名", "请先填写道具名（含）。", parent=self.root)
+            return
+        self.store_item_keyword_var.set(keyword)
+        self._save_store_item_captain()
+        cfg = load_settings()
+        cfg["central_store_item_keyword"] = keyword
+        try:
+            save_settings(cfg)
+        except OSError:
+            pass
+        captain = bool(self.store_item_captain_var.get())
+        self._broadcast_script("存物品", "store_item", {"keyword": keyword, "captain": captain})
+
     def broadcast_named_use(self) -> None:
         keyword = self._named_item_keyword()
         if not keyword:
@@ -2447,31 +2505,24 @@ class CentralControlApp:
             "宠装传递合成", "pet_equip_pipe", {"store_high": store}
         )
 
-    def _build_gather_tab(self, tab: ttk.Frame) -> None:
-        ttk.Label(
-            tab,
-            text="发给监视页已开启监控、且已进游戏的窗口。每个窗口必须正好 5 人，先一键重叠，再给这 5 个号开始采集。不是 5 人则该窗口失败。",
-            foreground="#666",
-            wraplength=720,
-        ).pack(anchor=tk.W)
-        self.gather_kind = tk.StringVar(value="0")
-        kind = ttk.LabelFrame(tab, text="采集", padding=8)
-        kind.pack(anchor=tk.W, pady=(10, 0))
-        ttk.Radiobutton(kind, text="伐木", variable=self.gather_kind, value="0").pack(side=tk.LEFT, padx=(0, 16))
-        ttk.Radiobutton(kind, text="狩猎", variable=self.gather_kind, value="1").pack(side=tk.LEFT, padx=(0, 16))
-        ttk.Radiobutton(kind, text="挖矿", variable=self.gather_kind, value="2").pack(side=tk.LEFT)
-        ttk.Button(tab, text="开始采集", command=self.start_area_gather, width=12).pack(anchor=tk.W, pady=(12, 0))
-        ttk.Label(tab, text="日志在指令页。", foreground="#666").pack(anchor=tk.W, pady=(8, 0))
+    def _sync_stow_panels(self, idx: int) -> None:
+        on = idx == self._stow_tab_index
+        inner = 0
+        if on:
+            try:
+                inner = self._stow_book.index(self._stow_book.select())
+            except tk.TclError:
+                inner = 0
+        if self.stowaway_panel is not None:
+            self.stowaway_panel.set_active(on and inner == 0)
+        if self.stowaway2_panel is not None:
+            self.stowaway2_panel.set_active(on and inner == 1)
 
-    def start_area_gather(self) -> None:
-        try:
-            page = int(self.gather_kind.get())
-        except (TypeError, ValueError):
-            page = 0
+    def start_area_gather(self, page: int) -> None:
         if page < 0 or page > 2:
             page = 0
-        names = ("伐木", "狩猎", "挖矿")
-        self._broadcast_script("一键采集·" + names[page], "area_gather", {"page": page}, instant=True)
+        names = ("木", "猎", "矿")
+        self._broadcast_script(names[page], "area_gather", {"page": page}, instant=True)
 
     def _build_trade_tab(self, tab: ttk.Frame) -> None:
         ttk.Label(

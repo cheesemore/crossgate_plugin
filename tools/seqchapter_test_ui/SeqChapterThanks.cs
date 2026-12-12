@@ -5,7 +5,7 @@ using System.Text;
 
 /// <summary>
 /// 进击的火鸡（任务 124）。护航页「感恩循环」。
-/// 开跑前同万圣：法兰治疗。简单模式魔池大于 2000 就继续，困难和噩梦仍是低于 50000 才吃料理。再检查最高级出战宠物。
+/// 开跑前同万圣：法兰治疗。简单模式不查魔池、不补魔，只查每个号非绑定金币不低于 3000。困难和噩梦仍是低于 50000 才吃料理。再检查最高级出战宠物。
 /// 执行序第一步（StepID 9）选第一项，第六步（StepID 4）选第二项。
 /// 最后一步（StepID 1，地图 31814）按难度选：简单第一项、困难第二项、噩梦第三项。
 /// 点到第三项时记一笔。三种难度点过之后，这场战斗结束就停掉任务并回城，再从治疗开下一轮。
@@ -54,8 +54,8 @@ public static partial class SeqChapterTestUi
     private const int ThanksBeaconItemId = 920506;
     private const int ThanksBossFloor = 31814;
     private const int ThanksMpLow = 50000;
-    /// <summary>简单模式：魔池大于这个数就不用吃料理。</summary>
-    private const int ThanksMpEasy = 2000;
+    /// <summary>简单模式：每个号非绑定金币不低于这个数。不查魔池，也不补魔。</summary>
+    private const long ThanksEasyGoldMin = 3000;
     private const long ThanksBossLineWaitMs = 1000;
     private const long ThanksBossLineSettleMs = 3000;
     private const long ThanksBeaconRetryMs = 2000;
@@ -268,6 +268,11 @@ public static partial class SeqChapterTestUi
         if (_relicActive)
         {
             StopRelicLoop("已切换到感恩循环");
+        }
+
+        if (_illusionActive)
+        {
+            StopIllusionLoop("已切换到感恩循环");
         }
 
         if (_chongyangActive)
@@ -592,6 +597,23 @@ public static partial class SeqChapterTestUi
             return;
         }
 
+        if (ThanksIsEasy())
+        {
+            string goldFail;
+            if (!ThanksEasyGoldOk(out goldFail))
+            {
+                PauseThanksForGold(goldFail);
+                return;
+            }
+
+            _relicMpDone = true;
+            _thanksPhase = ThanksPhasePet;
+            _thanksPetChecked = false;
+            _thanksNote = "金币够，不补魔";
+            WriteLog("thanks easy skip mp");
+            return;
+        }
+
         if (_relicMpDone)
         {
             _thanksPhase = ThanksPhasePet;
@@ -684,16 +706,78 @@ public static partial class SeqChapterTestUi
         TryStartThanksEscort();
     }
 
-    /// <summary>简单模式大于 2000 就继续。困难和噩梦仍低于 50000 才吃。</summary>
+    /// <summary>困难和噩梦低于 50000 才吃。简单模式不走这里。</summary>
     private static bool ThanksMpNeedsFood(int mp)
     {
+        return mp < ThanksMpLow;
+    }
+
+    private static bool ThanksIsEasy()
+    {
         EnsureThanksDiffLoaded();
-        if (_thanksDiff == ThanksDiffEasy)
+        return _thanksDiff == ThanksDiffEasy;
+    }
+
+    /// <summary>简单模式：在线每个号的非绑定金币都要不低于 3000。</summary>
+    private static bool ThanksEasyGoldOk(out string fail)
+    {
+        fail = "";
+        var uids = CollectTeamOrMultiUids();
+        if (uids.Count == 0)
         {
-            return mp <= ThanksMpEasy;
+            fail = "没有队员，无法检查金币";
+            return false;
         }
 
-        return mp < ThanksMpLow;
+        var fails = new List<string>();
+        for (var i = 0; i < uids.Count; i++)
+        {
+            var uid = uids[i];
+            if (string.IsNullOrEmpty(uid))
+            {
+                continue;
+            }
+
+            var gold = GetPlayerUnbindGold(uid);
+            if (gold < ThanksEasyGoldMin)
+            {
+                fails.Add(FormatBaptismPlayerShort(uid) + " " + gold);
+            }
+        }
+
+        if (fails.Count == 0)
+        {
+            WriteLog("thanks easy gold ok n=" + uids.Count + " min=" + ThanksEasyGoldMin);
+            return true;
+        }
+
+        fail = "非绑定金币不足（需≥" + ThanksEasyGoldMin + "）：" + string.Join("；", fails.ToArray());
+        return false;
+    }
+
+    private static void PauseThanksForGold(string detail)
+    {
+        var text = string.IsNullOrEmpty(detail) ? "非绑定金币不足，已暂停" : detail;
+        if (!_thanksActive || _thanksPaused)
+        {
+            return;
+        }
+
+        _thanksPaused = true;
+        _thanksNote = text;
+        AbortEscortTaskPathFully("thanks-gold");
+        WriteLog("thanks gold pause " + text);
+        if (_escortActive && !_escortPaused)
+        {
+            PauseEscort("感恩循环：" + text, true);
+        }
+        else
+        {
+            Tip("感恩循环：" + text);
+            StartEscortAlertRing();
+        }
+
+        TryRebuildEscortTab();
     }
 
     private static void ThanksArmBossLine(long now)

@@ -282,7 +282,7 @@ public static class SeqChapterMiniBridge
         catch (Exception ex)
         {
             ok = false;
-            msg = ex.Message;
+            msg = ErrorText(ex);
         }
 
         WriteJson("ack.json", new Dictionary<string, object>
@@ -412,6 +412,76 @@ public static class SeqChapterMiniBridge
                     "TryStartGoldPetRecycleFromControl",
                     new object[] { GetBool(prm, "all"), GetBool(prm, "silver") },
                     out msg);
+            case "relay_pet_scan":
+                return DoStartScript(
+                    "TryRelayPetScanFromControl",
+                    null,
+                    out msg,
+                    "已探测");
+            case "relay_pet_probe":
+                return DoStartScript("TryStartRelayPetProbeFromControl", null, out msg);
+            case "relay_home":
+                return DoStartScript("TryStartRelayHomeFromControl", null, out msg);
+            case "relay_mp":
+                return DoStartScript("TryStartRelayMpFromControl", null, out msg, "已");
+            case "relay_tip":
+                return DoStartScript(
+                    "TryRelayTipFromControl",
+                    new object[] { GetStr(prm, "text") },
+                    out msg,
+                    "已探测");
+            case "relay_pet_lift":
+                return DoStartScript(
+                    "TryStartRelayPetLiftFromControl",
+                    new object[] { GetInt(prm, "slot", 0) },
+                    out msg);
+            case "relay_pet_lift_batch":
+                return DoStartScript(
+                    "TryStartRelayPetLiftBatchFromControl",
+                    new object[] { GetStr(prm, "slots") },
+                    out msg);
+            case "relay_pet_top":
+                return DoStartScript("TryStartRelayPetTopFromControl", null, out msg);
+            case "relay_pet_place":
+                return DoStartScript(
+                    "TryStartRelayPetPlaceFromControl",
+                    new object[]
+                    {
+                        GetInt(prm, "slot", 0),
+                        GetStr(prm, "name"),
+                        GetInt(prm, "lv", 0),
+                        GetStr(prm, "id"),
+                    },
+                    out msg);
+            case "relay_pet_place_batch":
+                return DoStartScript(
+                    "TryStartRelayPetPlaceBatchFromControl",
+                    new object[] { GetStr(prm, "slots"), GetStr(prm, "pets") },
+                    out msg);
+            case "relay_pet_send":
+            {
+                var petIndexes = GetStr(prm, "pet_indexes");
+                if (string.IsNullOrEmpty(petIndexes))
+                {
+                    petIndexes = GetInt(prm, "pet_index", -1).ToString();
+                }
+
+                return DoStartScript(
+                    "TryStartRelayPetTradeAsSender",
+                    new object[] { GetStr(prm, "partner_uid"), petIndexes },
+                    out msg);
+            }
+            case "relay_pet_recv":
+                return DoStartScript(
+                    "TryStartRelayPetTradeAsReceiver",
+                    new object[] { GetStr(prm, "expect_uid"), GetInt(prm, "count", 1) },
+                    out msg);
+            case "relay_stop":
+                return DoStartScript(
+                    "TryStopRelayPetFromControl",
+                    null,
+                    out msg,
+                    "已停止");
             case "sell_stone":
                 return DoStartScript("TryStartSellStoneFromControl", null, out msg);
             case "skill_list":
@@ -479,7 +549,12 @@ public static class SeqChapterMiniBridge
             case "crystal_challenge":
                 return DoStartScript(
                     "TryStartCrystalChallengeFromControl",
-                    new object[] { GetInt(prm, "difficulty", 2) },
+                    new object[] { GetInt(prm, "difficulty", 2), GetInt(prm, "max_wins", 1) },
+                    out msg);
+            case "gem_challenge":
+                return DoStartScript(
+                    "TryStartGemChallengeFromControl",
+                    new object[] { GetInt(prm, "difficulty", 7), GetInt(prm, "max_wins", 1) },
                     out msg);
             case "flora_heal":
                 return DoStartScript(
@@ -513,6 +588,11 @@ public static class SeqChapterMiniBridge
             case "named_use":
                 return DoStartScript(
                     "TryStartNamedUseFromControl",
+                    new object[] { GetStr(prm, "keyword"), GetBool(prm, "captain") },
+                    out msg);
+            case "store_item":
+                return DoStartScript(
+                    "TryStartStoreItemFromControl",
                     new object[] { GetStr(prm, "keyword"), GetBool(prm, "captain") },
                     out msg);
             case "pet_equip_pipe":
@@ -738,6 +818,71 @@ public static class SeqChapterMiniBridge
                     },
                     out msg,
                     "已购买");
+            case "card_take_plan":
+                return DoStartScript(
+                    "TryCardTakePlanFromControl",
+                    new object[]
+                    {
+                        GetInt(prm, "race", -1),
+                        GetInt(prm, "tier", -1),
+                        GetInt(prm, "sets", 0),
+                    },
+                    out msg,
+                    "已请求");
+            case "card_take_read":
+                return DoStartScript("TryReadCardTakeFromControl", null, out msg, "");
+            case "card_take_run":
+                return DoStartScript("TryCardTakeRunFromControl", null, out msg, "已开始");
+            case "craft_skills":
+                return DoStartScript("TryCraftSkillsFromControl", null, out msg, "已请求");
+            case "craft_read":
+                return DoStartScript("TryReadCraftFromControl", null, out msg, "");
+            case "craft_make":
+                return DoStartScript(
+                    "TryCraftMakeFromControl",
+                    new object[]
+                    {
+                        GetInt(prm, "recipe", -1),
+                        GetInt(prm, "count", 1),
+                        GetInt(prm, "make_id", 0),
+                        GetBool(prm, "warehouse"),
+                    },
+                    out msg,
+                    "已请求");
+            case "craft_sell":
+                return DoStartScript(
+                    "TryCraftSellFromControl",
+                    new object[] { GetInt(prm, "make_id", 0) },
+                    out msg,
+                    "已请求");
+            case "craft_loop":
+                return DoStartScript(
+                    "TryCraftLoopFromControl",
+                    new object[]
+                    {
+                        GetInt(prm, "recipe", -1),
+                        GetInt(prm, "count", 1),
+                        GetInt(prm, "make_id", 0),
+                        GetInt(prm, "loops", 1),
+                        GetBool(prm, "warehouse"),
+                    },
+                    out msg,
+                    "已请求");
+            case "craft_loop_dismantle":
+                return DoStartScript(
+                    "TryCraftLoopDismantleFromControl",
+                    new object[]
+                    {
+                        GetInt(prm, "recipe", -1),
+                        GetInt(prm, "count", 1),
+                        GetInt(prm, "make_id", 0),
+                        GetInt(prm, "loops", 1),
+                        GetBool(prm, "warehouse"),
+                    },
+                    out msg,
+                    "已请求");
+            case "craft_stop":
+                return DoStartScript("TryStopCraftFromControl", null, out msg, "已停止");
             case "escort_start":
                 return DoStartScript(
                     "TryStartEscortFromControl",
@@ -1442,18 +1587,20 @@ public static class SeqChapterMiniBridge
             return false;
         }
 
-        var location = MakeVector2Int(x, y);
-        if (location == null)
-        {
-            msg = "坐标做不出来";
-            return false;
-        }
-
         var teamMgr = GetManagerInstance("TeamManager");
         var sendMulti = teamMgr == null ? null : teamMgr.GetType().GetMethod("SendMulti");
         if (teamMgr == null || sendMulti == null)
         {
             msg = "SendMulti missing";
+            return false;
+        }
+
+        // 必须用 SendMulti 参数上的那个 Vector2Int。按名字找会拿到别的程序集里的同名类型，Invoke 进去就抛目标调用异常。
+        var vecType = sendMulti.GetParameters()[3].ParameterType;
+        var location = MakeVector2Int(vecType, x, y);
+        if (location == null)
+        {
+            msg = "坐标做不出来";
             return false;
         }
 
@@ -1599,9 +1746,8 @@ public static class SeqChapterMiniBridge
         }
     }
 
-    private static object MakeVector2Int(int x, int y)
+    private static object MakeVector2Int(Type t, int x, int y)
     {
-        var t = FindType("Vector2Int");
         if (t == null)
         {
             return null;
@@ -1610,7 +1756,7 @@ public static class SeqChapterMiniBridge
         foreach (var ctor in t.GetConstructors(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
         {
             var ps = ctor.GetParameters();
-            if (ps.Length != 2)
+            if (ps.Length != 2 || ps[0].ParameterType != typeof(int) || ps[1].ParameterType != typeof(int))
             {
                 continue;
             }
@@ -1626,6 +1772,17 @@ public static class SeqChapterMiniBridge
         }
 
         return null;
+    }
+
+    private static string ErrorText(Exception ex)
+    {
+        var cur = ex;
+        while (cur is TargetInvocationException && cur.InnerException != null)
+        {
+            cur = cur.InnerException;
+        }
+
+        return cur == null ? "" : cur.Message;
     }
 
     private static int ReadNavMapNumber()

@@ -39,6 +39,16 @@ from assistant_common.baptism_view import (  # noqa: E402
 )
 from assistant_common.pet_equip_view import paint_pet_equip_view  # noqa: E402
 from assistant_common.accounts import (  # noqa: E402
+    RELAY_CRYSTAL_DIFF_DEFAULT,
+    RELAY_CRYSTAL_DIFF_MAX,
+    RELAY_DOJO_LAYER_DEFAULT,
+    RELAY_DOJO_LAYER_MAX,
+    RELAY_GEM_DIFF_DEFAULT,
+    RELAY_GEM_DIFF_MAX,
+    RELAY_HELL_LAYER_DEFAULT,
+    RELAY_HELL_LAYER_MAX,
+    RELAY_ILLUSION_DIFF_DEFAULT,
+    RELAY_ILLUSION_DIFF_MAX,
     AccountProfile,
     find_account_by_phone,
     load_accounts,
@@ -49,6 +59,8 @@ from assistant_common.accounts import (  # noqa: E402
 from assistant_common.config import get_game_root, load_settings, save_settings, set_game_root  # noqa: E402
 from assistant_common.escort_tab import EscortTab, list_red_targets  # noqa: E402
 from assistant_common.shop_tab import ShopTab  # noqa: E402
+from assistant_common.card_take_tab import CardTakeTab  # noqa: E402
+from assistant_common.craft_tab import CraftTab  # noqa: E402
 from assistant_common.nav_tab import NavTab  # noqa: E402
 from assistant_common.skill_tab import SkillTab  # noqa: E402
 from assistant_common.guild_cycle_tab import GuildCycleTab  # noqa: E402
@@ -308,13 +320,9 @@ class CentralControlApp:
         tab_nav = ttk.Frame(notebook, padding=8)
         tab_skill = ttk.Frame(notebook, padding=8)
         tab_guild = ttk.Frame(notebook, padding=8)
-        tab_stow = ttk.Frame(notebook, padding=8)
-        tab_stow2 = ttk.Frame(notebook, padding=8)
         notebook.add(tab_multi, text="多开")
         notebook.add(tab_watch, text="监视")
         notebook.add(tab_cmd, text="指令")
-        tab_gather = ttk.Frame(notebook, padding=8)
-        notebook.add(tab_gather, text="一键采集")
         notebook.add(tab_trade, text="交易")
         notebook.add(tab_dist, text="分发")
         notebook.add(tab_pet_trade, text="宠装交易")
@@ -327,6 +335,10 @@ class CentralControlApp:
         notebook.add(tab_escort, text="护航")
         tab_shop = ttk.Frame(notebook, padding=8)
         notebook.add(tab_shop, text="商店")
+        tab_card = ttk.Frame(notebook, padding=8)
+        notebook.add(tab_card, text="取卡")
+        tab_craft = ttk.Frame(notebook, padding=8)
+        notebook.add(tab_craft, text="制造")
         self._summon_tab = None
         if INCLUDE_SUMMON_TAB:
             tab_summon = ttk.Frame(notebook, padding=8)
@@ -337,15 +349,19 @@ class CentralControlApp:
         notebook.add(tab_guild, text="加签退公会")
         self.guild_cycle_panel = None
         self._guild_cycle_tab_index = notebook.index(tab_guild)
+        tab_stow = ttk.Frame(notebook, padding=4)
+        notebook.add(tab_stow, text="偷渡")
+        tab_relay = ttk.Frame(notebook, padding=8)
+        notebook.add(tab_relay, text="传递挑战")
+        self._stow_book = ttk.Notebook(tab_stow)
+        self._stow_book.pack(fill=tk.BOTH, expand=True)
+        self._tab_stow_ke = ttk.Frame(self._stow_book, padding=8)
+        self._tab_stow_hill = ttk.Frame(self._stow_book, padding=8)
+        self._stow_book.add(self._tab_stow_ke, text="偷渡柯村")
+        self._stow_book.add(self._tab_stow_hill, text="偷渡半山8")
+        self._stow_tab_index = notebook.index(tab_stow)
         self.stowaway_panel = None
         self.stowaway2_panel = None
-        self._stow_tab_index = -1
-        self._stow2_tab_index = -1
-        if INCLUDE_PRIVATE_SCRIPTS:
-            notebook.add(tab_stow, text="偷渡(私有)")
-            notebook.add(tab_stow2, text="偷渡2(私有)")
-            self._stow_tab_index = notebook.index(tab_stow)
-            self._stow2_tab_index = notebook.index(tab_stow2)
         self._notebook = notebook
 
         ttk.Label(
@@ -410,6 +426,9 @@ class CentralControlApp:
             ("ore_bar", "交换矿条", False),
             ("area_extract_once", "一键采集提取", False),
             ("area_delete_once", "一键采集删除", False),
+            ("gather_wood", "木", False),
+            ("gather_hunt", "猎", False),
+            ("gather_mine", "矿", False),
             ("dojo", "百人", False),
             ("hell", "噩梦百人", False),
             ("crystal", "自动打挑战（慎用）", False),
@@ -451,6 +470,7 @@ class CentralControlApp:
             ("stop_enc", "停止遇敌", False),
             ("fast_punch", "一键打卡", False),
             ("switch_line", "一键换线", False),
+            ("store_item", "存物品", False),
             ("save", "存钱", False),
             ("split_gold", "分钱", False),
             ("coin_box", "魔币换箱（慎用）", False),
@@ -503,6 +523,9 @@ class CentralControlApp:
         self.item_distribute_use_var = tk.BooleanVar(value=_dist_use_on)
         self.named_item_keyword_var = tk.StringVar(
             value=str(_cfg0.get("central_named_item_keyword") or "")
+        )
+        self.store_item_keyword_var = tk.StringVar(
+            value=str(_cfg0.get("central_store_item_keyword") or "")
         )
         self.gift_code_var = tk.StringVar(
             value=str(_cfg0.get("central_gift_code") or "")
@@ -607,6 +630,18 @@ class CentralControlApp:
             text="队长",
             variable=self.named_use_captain_var,
             command=self._save_named_use_captain,
+        )
+        _store_cap_raw = _cfg0.get("central_store_item_captain", False)
+        if isinstance(_store_cap_raw, str):
+            _store_cap_on = _store_cap_raw.strip().lower() in ("1", "true", "yes")
+        else:
+            _store_cap_on = bool(_store_cap_raw)
+        self.store_item_captain_var = tk.BooleanVar(value=_store_cap_on)
+        self.store_item_captain_check = ttk.Checkbutton(
+            self.cmd_param,
+            text="队长",
+            variable=self.store_item_captain_var,
+            command=self._save_store_item_captain,
         )
         _claim_raw = _cfg0.get("central_guild_claim_award", False)
         if isinstance(_claim_raw, str):
@@ -758,10 +793,10 @@ class CentralControlApp:
         self._build_trade_tab(tab_trade)
         self._build_dist_tab(tab_dist)
         self._build_pet_trade_tab(tab_pet_trade)
+        self._build_relay_tab(tab_relay)
         self._build_pet_view_tab(tab_pet_view)
         self._build_baptism_view_tab(tab_baptism)
         self._build_gold_pet_tab(tab_gold_pet)
-        self._build_gather_tab(tab_gather)
         self._build_money_tab(tab_money)
         self.monitor = MonitorTab(tab_watch, self.root)
         self.escort_panel = EscortTab(
@@ -778,6 +813,8 @@ class CentralControlApp:
             self.monitor,
             self._cmd_gap_seconds,
         )
+        self.card_take_panel = CardTakeTab(tab_card, self.root, self.monitor)
+        self.craft_panel = CraftTab(tab_craft, self.root, self.monitor)
         if self._summon_tab is not None:
             self._build_summon_tab(self._summon_tab)
         self.nav_panel = NavTab(
@@ -797,9 +834,9 @@ class CentralControlApp:
         )
         watch_ids = lambda: set(getattr(self.monitor, "_watch", set()) or set())
         self.guild_cycle_panel = GuildCycleTab(tab_guild, self.root, watch_ids)
-        if INCLUDE_PRIVATE_SCRIPTS:
-            self.stowaway_panel = StowawayTab(tab_stow, self.root, watch_ids)
-            self.stowaway2_panel = Stowaway2Tab(tab_stow2, self.root, watch_ids)
+        self.stowaway_panel = StowawayTab(self._tab_stow_ke, self.root, watch_ids)
+        self.stowaway2_panel = Stowaway2Tab(self._tab_stow_hill, self.root, watch_ids)
+        self._stow_book.bind("<<NotebookTabChanged>>", self._on_notebook_tab)
         notebook.bind("<<NotebookTabChanged>>", self._on_notebook_tab)
 
         path_frm = ttk.LabelFrame(tab_multi, text="游戏目录", padding=8)
@@ -846,7 +883,7 @@ class CentralControlApp:
         acc_frm = ttk.LabelFrame(tab_multi, text="账号库", padding=8)
         acc_frm.pack(fill=tk.BOTH, expand=True)
 
-        cols = ("label", "phone", "sec", "money", "today")
+        cols = ("label", "phone", "sec", "money", "today", "relay")
         tree_frm = ttk.Frame(acc_frm)
         tree_frm.pack(fill=tk.BOTH, expand=True)
         self.acc_tree = ttk.Treeview(tree_frm, columns=cols, show="headings", selectmode="extended")
@@ -855,11 +892,13 @@ class CentralControlApp:
         self.acc_tree.heading("sec", text="二级码")
         self.acc_tree.heading("money", text="打钱号")
         self.acc_tree.heading("today", text="今日")
+        self.acc_tree.heading("relay", text="传递挑战")
         self.acc_tree.column("label", width=140, anchor=tk.W)
         self.acc_tree.column("phone", width=140, anchor=tk.W)
         self.acc_tree.column("sec", width=80, anchor=tk.CENTER)
         self.acc_tree.column("money", width=70, anchor=tk.CENTER)
         self.acc_tree.column("today", width=140, anchor=tk.W)
+        self.acc_tree.column("relay", width=220, anchor=tk.W)
         acc_scroll = ttk.Scrollbar(tree_frm, orient=tk.VERTICAL, command=self.acc_tree.yview)
         self.acc_tree.configure(yscrollcommand=acc_scroll.set)
         self.acc_tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
@@ -899,6 +938,9 @@ class CentralControlApp:
         ).pack(side=tk.RIGHT, padx=(0, 8))
         ttk.Button(btn_frm, text="录入账号", command=self.add_account, width=12).pack(side=tk.RIGHT, padx=(0, 8))
         ttk.Button(btn_frm, text="修改账号", command=self.edit_account, width=12).pack(side=tk.RIGHT, padx=(0, 8))
+        ttk.Button(
+            btn_frm, text="传递挑战配置", command=self.edit_relay_config, width=14
+        ).pack(side=tk.RIGHT, padx=(0, 8))
         ttk.Button(btn_frm, text="删除账号", command=self.remove_account, width=12).pack(side=tk.RIGHT, padx=(0, 8))
         ttk.Button(btn_frm, text="设置打钱号", command=self.mark_money_accounts, width=12).pack(
             side=tk.LEFT, padx=(8, 0)
@@ -939,7 +981,7 @@ class CentralControlApp:
             idx = self._notebook.index(self._notebook.select())
         except tk.TclError:
             return
-        # 0 多开 · 1 监视 · 2 指令 · 3 交易 · 4 分发 · 5 宠装交易 · 6 宠装查看 · 7 打钱 · 8 护航 · 9 一键导航 · 10 技能管理 · 11 加签退公会 · 之后是私有偷渡
+        # 0 多开 · 1 监视 · 2 指令 · 3 交易 · 4 分发 · 5 宠装交易 · 6 宠装查看 · 7 打钱 · 8 护航 · 9 一键导航 · 10 技能管理 · 11 加签退公会 · 偷渡在后面
         self.monitor.set_active(idx == 1)
         tab_text = ""
         try:
@@ -950,6 +992,8 @@ class CentralControlApp:
             self._refresh_trade_windows()
         if tab_text == "一键召唤":
             self._summon_tab_refresh()
+        if tab_text == "传递挑战":
+            self._refresh_trade_windows()
         if idx == 7:
             self._refresh_money_count()
         self.escort_panel.set_active(idx == 9)
@@ -957,10 +1001,7 @@ class CentralControlApp:
         self.skill_panel.set_active(idx == 11)
         if self.guild_cycle_panel is not None:
             self.guild_cycle_panel.set_active(idx == self._guild_cycle_tab_index)
-        if self.stowaway_panel is not None:
-            self.stowaway_panel.set_active(idx == self._stow_tab_index)
-        if self.stowaway2_panel is not None:
-            self.stowaway2_panel.set_active(idx == self._stow2_tab_index)
+        self._sync_stow_panels(idx)
 
     def _set_status(self, text: str) -> None:
         self.root.after(0, lambda: self.status_var.set(text))
@@ -1043,6 +1084,7 @@ class CentralControlApp:
                     sec if sec else "（空）",
                     "是" if rec.money else "",
                     display_status(rec, today),
+                    acc.relay_summary(),
                 ),
             )
         self._refresh_money_count()
@@ -1354,6 +1396,130 @@ class CentralControlApp:
             messagebox.showerror("修改失败", str(exc), parent=self.root)
             return
         self.reload_accounts()
+
+    def edit_relay_config(self) -> None:
+        """多开页：给选中账号写传递挑战。多选时同一套配置写入全部选中。"""
+        sel = list(self.acc_tree.selection())
+        if not sel:
+            messagebox.showwarning("未选择", "请先选择要配置的账号", parent=self.root)
+            return
+        accounts = [a for a in load_accounts() if a.id in set(sel)]
+        if not accounts:
+            return
+        src = accounts[0]
+        win = tk.Toplevel(self.root)
+        win.title("传递挑战配置")
+        win.transient(self.root)
+        win.grab_set()
+        body = ttk.Frame(win, padding=12)
+        body.pack(fill=tk.BOTH, expand=True)
+        if len(accounts) == 1:
+            head = f"{src.label}  {src.phone}"
+        else:
+            head = f"同一套配置写入选中的 {len(accounts)} 个账号，初始值取第一个"
+        ttk.Label(body, text=head, wraplength=480).grid(
+            row=0, column=0, columnspan=3, sticky=tk.W
+        )
+        ttk.Label(
+            body,
+            text=(
+                "默认只打百人和噩梦百人。"
+                "水晶之地难度 1–7，默认 6。"
+                "宝石圣域难度 1–7，默认 7。"
+                "魔域幻境难度 1–3，默认 3。这三项默认不挑战。"
+            ),
+            foreground="#666",
+            wraplength=480,
+        ).grid(row=1, column=0, columnspan=3, sticky=tk.W, pady=(4, 10))
+
+        dojo_on = tk.BooleanVar(value=bool(src.relay_dojo))
+        dojo_layer = tk.StringVar(value=str(src.relay_dojo_layer))
+        hell_on = tk.BooleanVar(value=bool(src.relay_hell))
+        hell_layer = tk.StringVar(value=str(src.relay_hell_layer))
+        crystal_on = tk.BooleanVar(value=bool(src.relay_crystal))
+        crystal_diff = tk.StringVar(value=str(src.relay_crystal_diff))
+        gem_on = tk.BooleanVar(value=bool(src.relay_gem))
+        gem_diff = tk.StringVar(value=str(src.relay_gem_diff))
+        illusion_on = tk.BooleanVar(value=bool(src.relay_illusion))
+        illusion_diff = tk.StringVar(value=str(src.relay_illusion_diff))
+        rows = (
+            (2, "百人", dojo_on, "层数", dojo_layer),
+            (3, "噩梦百人", hell_on, "层数", hell_layer),
+            (4, "挑战-水晶之地", crystal_on, "难度", crystal_diff),
+            (5, "挑战-宝石圣域", gem_on, "难度", gem_diff),
+            (6, "挑战-魔域幻境", illusion_on, "难度", illusion_diff),
+        )
+        for row, name, flag, kind, value in rows:
+            ttk.Checkbutton(body, text=name, variable=flag).grid(
+                row=row, column=0, sticky=tk.W, pady=3
+            )
+            ttk.Label(body, text=kind).grid(row=row, column=1, sticky=tk.E, padx=(16, 4))
+            ttk.Entry(body, textvariable=value, width=8).grid(row=row, column=2, sticky=tk.W)
+
+        def apply_defaults() -> None:
+            dojo_on.set(True)
+            dojo_layer.set(str(RELAY_DOJO_LAYER_DEFAULT))
+            hell_on.set(True)
+            hell_layer.set(str(RELAY_HELL_LAYER_DEFAULT))
+            crystal_on.set(False)
+            crystal_diff.set(str(RELAY_CRYSTAL_DIFF_DEFAULT))
+            gem_on.set(False)
+            gem_diff.set(str(RELAY_GEM_DIFF_DEFAULT))
+            illusion_on.set(False)
+            illusion_diff.set(str(RELAY_ILLUSION_DIFF_DEFAULT))
+
+        def save() -> None:
+            specs = (
+                ("百人层数", dojo_layer, 1, RELAY_DOJO_LAYER_MAX),
+                ("噩梦百人层数", hell_layer, 1, RELAY_HELL_LAYER_MAX),
+                ("水晶之地难度", crystal_diff, 1, RELAY_CRYSTAL_DIFF_MAX),
+                ("宝石圣域难度", gem_diff, 1, RELAY_GEM_DIFF_MAX),
+                ("魔域幻境难度", illusion_diff, 1, RELAY_ILLUSION_DIFF_MAX),
+            )
+            parsed: list[int] = []
+            for title, var, lo, hi in specs:
+                raw = (var.get() or "").strip()
+                if not raw.isdigit():
+                    messagebox.showerror(
+                        "配置无效", f"{title}须为 {lo}–{hi} 的整数", parent=win
+                    )
+                    return
+                n = int(raw)
+                if n < lo or n > hi:
+                    messagebox.showerror(
+                        "配置无效", f"{title}须为 {lo}–{hi} 的整数", parent=win
+                    )
+                    return
+                parsed.append(n)
+            for acc in accounts:
+                acc.relay_dojo = bool(dojo_on.get())
+                acc.relay_dojo_layer = parsed[0]
+                acc.relay_hell = bool(hell_on.get())
+                acc.relay_hell_layer = parsed[1]
+                acc.relay_crystal = bool(crystal_on.get())
+                acc.relay_crystal_diff = parsed[2]
+                acc.relay_gem = bool(gem_on.get())
+                acc.relay_gem_diff = parsed[3]
+                acc.relay_illusion = bool(illusion_on.get())
+                acc.relay_illusion_diff = parsed[4]
+                try:
+                    upsert_account(acc)
+                except ValueError as exc:
+                    messagebox.showerror("保存失败", str(exc), parent=win)
+                    return
+            self.reload_accounts()
+            for acc in accounts:
+                if self.acc_tree.exists(acc.id):
+                    self.acc_tree.selection_add(acc.id)
+            self._relay_paint_status()
+            win.destroy()
+
+        btns = ttk.Frame(body)
+        btns.grid(row=7, column=0, columnspan=3, sticky=tk.E, pady=(12, 0))
+        ttk.Button(btns, text="恢复默认", command=apply_defaults, width=10).pack(side=tk.LEFT)
+        ttk.Button(btns, text="保存", command=save, width=8).pack(side=tk.LEFT, padx=(8, 0))
+        ttk.Button(btns, text="取消", command=win.destroy, width=8).pack(side=tk.LEFT, padx=(8, 0))
+        win.resizable(False, False)
 
     def batch_edit_secondary_code(self) -> None:
         """批量改二级码：有选中则改选中，否则改全部。"""
@@ -1851,6 +2017,7 @@ class CentralControlApp:
         self.escort_compose_check.pack_forget()
         self.month_card_repair_check.pack_forget()
         self.named_use_captain_check.pack_forget()
+        self.store_item_captain_check.pack_forget()
         self.guild_claim_check.pack_forget()
         self.bag_expand_hammer_check.pack_forget()
         self.save_gold_captain_take_check.pack_forget()
@@ -1893,6 +2060,14 @@ class CentralControlApp:
     def _save_named_use_captain(self) -> None:
         cfg = load_settings()
         cfg["central_named_use_captain"] = bool(self.named_use_captain_var.get())
+        try:
+            save_settings(cfg)
+        except OSError:
+            pass
+
+    def _save_store_item_captain(self) -> None:
+        cfg = load_settings()
+        cfg["central_store_item_captain"] = bool(self.store_item_captain_var.get())
         try:
             save_settings(cfg)
         except OSError:
@@ -1982,6 +2157,14 @@ class CentralControlApp:
             self.cmd_layer_entry.configure(textvariable=self.named_item_keyword_var)
             if not self.named_use_captain_check.winfo_ismapped():
                 self.named_use_captain_check.pack(side=tk.LEFT, padx=(8, 0))
+            if not self.cmd_param.winfo_ismapped():
+                self.cmd_param.pack(side=tk.BOTTOM, fill=tk.X, pady=(8, 0))
+            return
+        if key == "store_item":
+            self.cmd_param_label.configure(text="道具名(含)")
+            self.cmd_layer_entry.configure(textvariable=self.store_item_keyword_var)
+            if not self.store_item_captain_check.winfo_ismapped():
+                self.store_item_captain_check.pack(side=tk.LEFT, padx=(8, 0))
             if not self.cmd_param.winfo_ismapped():
                 self.cmd_param.pack(side=tk.BOTTOM, fill=tk.X, pady=(8, 0))
             return
@@ -2132,6 +2315,12 @@ class CentralControlApp:
             self.broadcast_area_extract_once()
         elif key == "area_delete_once":
             self.broadcast_area_delete_once()
+        elif key == "gather_wood":
+            self.start_area_gather(0)
+        elif key == "gather_hunt":
+            self.start_area_gather(1)
+        elif key == "gather_mine":
+            self.start_area_gather(2)
         elif key == "dojo":
             self.broadcast_dojo()
         elif key == "hell":
@@ -2182,6 +2371,8 @@ class CentralControlApp:
             self.broadcast_named_drop()
         elif key == "named_use":
             self.broadcast_named_use()
+        elif key == "store_item":
+            self.broadcast_store_item()
         elif key == "month_card":
             self.broadcast_month_card()
         elif key == "pet_equip_pipe":
@@ -2461,6 +2652,22 @@ class CentralControlApp:
             return
         self._broadcast_script("丢弃指定道具（慎用）", "named_drop", {"keyword": keyword})
 
+    def broadcast_store_item(self) -> None:
+        keyword = (self.store_item_keyword_var.get() or "").strip()
+        if not keyword:
+            messagebox.showwarning("没有道具名", "请先填写道具名（含）。", parent=self.root)
+            return
+        self.store_item_keyword_var.set(keyword)
+        self._save_store_item_captain()
+        cfg = load_settings()
+        cfg["central_store_item_keyword"] = keyword
+        try:
+            save_settings(cfg)
+        except OSError:
+            pass
+        captain = bool(self.store_item_captain_var.get())
+        self._broadcast_script("存物品", "store_item", {"keyword": keyword, "captain": captain})
+
     def broadcast_named_use(self) -> None:
         keyword = self._named_item_keyword()
         if not keyword:
@@ -2486,31 +2693,24 @@ class CentralControlApp:
             "宠装传递合成", "pet_equip_pipe", {"store_high": store}
         )
 
-    def _build_gather_tab(self, tab: ttk.Frame) -> None:
-        ttk.Label(
-            tab,
-            text="发给监视页已开启监控、且已进游戏的窗口。每个窗口必须正好 5 人，先一键重叠，再给这 5 个号开始采集。不是 5 人则该窗口失败。",
-            foreground="#666",
-            wraplength=720,
-        ).pack(anchor=tk.W)
-        self.gather_kind = tk.StringVar(value="0")
-        kind = ttk.LabelFrame(tab, text="采集", padding=8)
-        kind.pack(anchor=tk.W, pady=(10, 0))
-        ttk.Radiobutton(kind, text="伐木", variable=self.gather_kind, value="0").pack(side=tk.LEFT, padx=(0, 16))
-        ttk.Radiobutton(kind, text="狩猎", variable=self.gather_kind, value="1").pack(side=tk.LEFT, padx=(0, 16))
-        ttk.Radiobutton(kind, text="挖矿", variable=self.gather_kind, value="2").pack(side=tk.LEFT)
-        ttk.Button(tab, text="开始采集", command=self.start_area_gather, width=12).pack(anchor=tk.W, pady=(12, 0))
-        ttk.Label(tab, text="日志在指令页。", foreground="#666").pack(anchor=tk.W, pady=(8, 0))
+    def _sync_stow_panels(self, idx: int) -> None:
+        on = idx == self._stow_tab_index
+        inner = 0
+        if on:
+            try:
+                inner = self._stow_book.index(self._stow_book.select())
+            except tk.TclError:
+                inner = 0
+        if self.stowaway_panel is not None:
+            self.stowaway_panel.set_active(on and inner == 0)
+        if self.stowaway2_panel is not None:
+            self.stowaway2_panel.set_active(on and inner == 1)
 
-    def start_area_gather(self) -> None:
-        try:
-            page = int(self.gather_kind.get())
-        except (TypeError, ValueError):
-            page = 0
+    def start_area_gather(self, page: int) -> None:
         if page < 0 or page > 2:
             page = 0
-        names = ("伐木", "狩猎", "挖矿")
-        self._broadcast_script("一键采集·" + names[page], "area_gather", {"page": page}, instant=True)
+        names = ("木", "猎", "矿")
+        self._broadcast_script(names[page], "area_gather", {"page": page}, instant=True)
 
     def _build_trade_tab(self, tab: ttk.Frame) -> None:
         ttk.Label(
@@ -2790,6 +2990,38 @@ class CentralControlApp:
                 self.dist_sender_var.set(pick_s or (labels[0] if labels else ""))
             self._dist_rebuild_recv_listbox(keep_colors=True)
 
+        if getattr(self, "relay_add_cb", None) is not None:
+            self.relay_add_cb["values"] = labels
+            self.relay_main_cb["values"] = labels
+            if self.relay_add_var.get() not in mapping:
+                self.relay_add_var.set(labels[0] if labels else "")
+            main_label = ""
+            for lab, iid in mapping.items():
+                if iid == self._relay_main_iid:
+                    main_label = lab
+                    self._relay_main_name = lab.split("  [", 1)[0].strip() or self._relay_main_name
+                    break
+            if main_label:
+                self.relay_main_var.set(main_label)
+            elif self.relay_main_var.get() not in mapping:
+                used = {e["iid"] for e in self._relay_order_entries}
+                pick = ""
+                for lab in labels:
+                    iid = mapping.get(lab, "")
+                    if iid and iid not in used:
+                        pick = lab
+                        break
+                if not self._relay_main_iid:
+                    self.relay_main_var.set(pick or (labels[0] if labels else ""))
+            for entry in self._relay_order_entries:
+                for lab, iid in mapping.items():
+                    if iid == entry["iid"]:
+                        entry["label"] = lab
+                        entry["name"] = lab.split("  [", 1)[0].strip() or entry.get("name") or iid
+                        break
+            self._relay_rebuild_order_list()
+            self._relay_paint_status()
+
     def _trade_rebuild_sender_listbox(self, keep_colors: bool = False) -> None:
         lb = self.trade_sender_list
         old_colors = []
@@ -3008,7 +3240,7 @@ class CentralControlApp:
     def _start_and_wait(
         self,
         iid: str,
-        name: str,
+        who: str,
         cmd: str,
         lines: list[str],
         paint,
@@ -3030,7 +3262,7 @@ class CentralControlApp:
             or msg.startswith("已整理")
             or msg.startswith("已验证")
         ):
-            lines.append("失败 " + name + " " + cmd + "：" + (msg or "无应答"))
+            lines.append("失败 " + who + " " + cmd + "：" + (msg or "无应答"))
             self.root.after(0, paint)
             return False, msg
         if (
@@ -3039,16 +3271,16 @@ class CentralControlApp:
             or msg.startswith("已整理")
             or msg.startswith("已验证")
         ):
-            lines.append(name + "：" + msg)
+            lines.append(who + "：" + msg)
             self.root.after(0, paint)
             return True, msg
-        lines.append("执行中 " + name + "：" + msg)
+        lines.append("执行中 " + who + "：" + msg)
         idx = len(lines) - 1
         self.root.after(0, paint)
         waiting = [
             {
                 "iid": iid,
-                "name": name,
+                "name": who,
                 "before": before_unix,
                 "idx": idx,
                 "miss": 0,
@@ -3827,6 +4059,1179 @@ class CentralControlApp:
     # 与「交易」相反：右边选一个分发者，左边排队多个被分发对象。
     # 参数：背包堆叠（背包每格堆叠量）+ 单次交易数量（每个接收方目标交几格）。
     # 例：堆叠20、数量10、对方空格5 → 交 2 轮，每轮 5×20；未勾选存超银则第2轮空格不足，软失败并继续下一人。
+
+    def _build_relay_tab(self, tab: ttk.Frame) -> None:
+        self._relay_main_iid = ""
+        self._relay_main_name = ""
+        self._relay_order_entries: list[dict] = []
+        self._relay_status: dict[str, str] = {}
+
+        self._relay_gen = 0
+        self._relay_running = False
+        self._relay_iids: list[str] = []
+
+        frm = ttk.LabelFrame(tab, text="角色", padding=10)
+        frm.pack(fill=tk.X, pady=(0, 8))
+        mid = ttk.Frame(frm)
+        mid.pack(fill=tk.BOTH, expand=True)
+
+        left = ttk.Frame(mid)
+        left.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        ttk.Label(left, text="顺序执行角色").pack(anchor=tk.W)
+        list_wrap = ttk.Frame(left)
+        list_wrap.pack(fill=tk.BOTH, expand=True, pady=(4, 0))
+        self.relay_order_list = tk.Listbox(
+            list_wrap,
+            height=8,
+            exportselection=False,
+            activestyle="dotbox",
+            font=("Microsoft YaHei UI", 10),
+            selectmode=tk.EXTENDED,
+        )
+        sb = ttk.Scrollbar(list_wrap, orient=tk.VERTICAL, command=self.relay_order_list.yview)
+        self.relay_order_list.configure(yscrollcommand=sb.set)
+        self.relay_order_list.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        sb.pack(side=tk.RIGHT, fill=tk.Y)
+
+        add_row = ttk.Frame(left)
+        add_row.pack(fill=tk.X, pady=(6, 0))
+        self.relay_add_var = tk.StringVar()
+        self.relay_add_cb = ttk.Combobox(
+            add_row, textvariable=self.relay_add_var, width=42, state="readonly"
+        )
+        self.relay_add_cb.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        ttk.Button(add_row, text="加入", command=self._relay_add_order, width=6).pack(
+            side=tk.LEFT, padx=(6, 0)
+        )
+        ttk.Button(add_row, text="一键加入", command=self._relay_add_all, width=8).pack(
+            side=tk.LEFT, padx=(4, 0)
+        )
+        ttk.Button(add_row, text="移除", command=self._relay_remove_order, width=6).pack(
+            side=tk.LEFT, padx=(4, 0)
+        )
+        ttk.Button(
+            add_row, text="上移", command=lambda: self._relay_move_order(-1), width=6
+        ).pack(side=tk.LEFT, padx=(4, 0))
+        ttk.Button(
+            add_row, text="下移", command=lambda: self._relay_move_order(1), width=6
+        ).pack(side=tk.LEFT, padx=(4, 0))
+
+        right = ttk.Frame(mid, padding=(16, 0, 0, 0))
+        right.pack(side=tk.LEFT, fill=tk.Y)
+        ttk.Label(right, text="起始角色").pack(anchor=tk.W)
+        self.relay_main_var = tk.StringVar()
+        self.relay_main_cb = ttk.Combobox(
+            right, textvariable=self.relay_main_var, width=36, state="readonly"
+        )
+        self.relay_main_cb.pack(anchor=tk.W, pady=(4, 0))
+        self.relay_main_cb.bind("<<ComboboxSelected>>", lambda _e: self._relay_set_main())
+        ttk.Button(
+            right, text="我独自挑战", command=self.start_relay_solo, width=14
+        ).pack(anchor=tk.W, pady=(8, 0))
+        ttk.Button(
+            right, text="传递一次", command=self.start_relay_once, width=14
+        ).pack(anchor=tk.W, pady=(4, 0))
+        ttk.Label(
+            right,
+            text="起始角色不进入左侧顺序。顺序就是之后每个角色的执行次序。",
+            foreground="#888",
+            wraplength=260,
+            justify=tk.LEFT,
+        ).pack(anchor=tk.W, pady=(8, 0))
+
+        status_frm = ttk.LabelFrame(tab, text="脚本执行情况", padding=8)
+        status_frm.pack(fill=tk.X, pady=(0, 0))
+        cols = ("role", "account", "config", "status")
+        tree_wrap = ttk.Frame(status_frm)
+        tree_wrap.pack(fill=tk.BOTH, expand=True)
+        self.relay_status_tree = ttk.Treeview(
+            tree_wrap, columns=cols, show="headings", height=8
+        )
+        self.relay_status_tree.heading("role", text="次序")
+        self.relay_status_tree.heading("account", text="角色")
+        self.relay_status_tree.heading("config", text="挑战")
+        self.relay_status_tree.heading("status", text="执行情况")
+        self.relay_status_tree.column("role", width=70, anchor=tk.CENTER)
+        self.relay_status_tree.column("account", width=220, anchor=tk.W)
+        self.relay_status_tree.column("config", width=260, anchor=tk.W)
+        self.relay_status_tree.column("status", width=220, anchor=tk.W)
+        st_sb = ttk.Scrollbar(
+            tree_wrap, orient=tk.VERTICAL, command=self.relay_status_tree.yview
+        )
+        self.relay_status_tree.configure(yscrollcommand=st_sb.set)
+        self.relay_status_tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        st_sb.pack(side=tk.RIGHT, fill=tk.Y)
+        btn_row = ttk.Frame(tab)
+        btn_row.pack(fill=tk.X, pady=(0, 8))
+        ttk.Button(btn_row, text="刷新窗口列表", command=self._refresh_trade_windows, width=12).pack(
+            side=tk.LEFT
+        )
+        ttk.Button(btn_row, text="开始传递", command=self.start_relay, width=12).pack(
+            side=tk.LEFT, padx=(8, 0)
+        )
+        ttk.Button(btn_row, text="停止", command=self.stop_relay, width=8).pack(
+            side=tk.LEFT, padx=(8, 0)
+        )
+        self.relay_log = tk.Text(tab, height=16, wrap=tk.WORD, state=tk.DISABLED)
+        self.relay_log.pack(fill=tk.BOTH, expand=True, pady=(8, 0))
+        self._refresh_trade_windows()
+
+    def _relay_name_from_label(self, label: str, iid: str) -> str:
+        name = (label or "").split("  [", 1)[0].strip()
+        return name or iid
+
+    def _relay_rebuild_order_list(self) -> None:
+        self.relay_order_list.delete(0, tk.END)
+        for entry in self._relay_order_entries:
+            self.relay_order_list.insert(tk.END, entry.get("label") or entry.get("name") or entry["iid"])
+
+    def _relay_config_for_window(self, iid: str) -> str:
+        try:
+            st = ipc.read_state(iid) or {}
+        except Exception:
+            st = {}
+        phone = self._relay_digits(st.get("phone") if isinstance(st, dict) else "")
+        if not phone:
+            return "未对上账号"
+        for acc in load_accounts():
+            if self._relay_digits(acc.phone) == phone:
+                return acc.relay_summary()
+        return "未对上账号"
+
+    def _relay_set_main(self) -> None:
+        lab = (self.relay_main_var.get() or "").strip()
+        iid = self._trade_label_to_iid.get(lab, "")
+        if not iid:
+            return
+        self._relay_main_iid = iid
+        self._relay_main_name = self._relay_name_from_label(lab, iid)
+        self._relay_order_entries = [e for e in self._relay_order_entries if e["iid"] != iid]
+        self._relay_rebuild_order_list()
+        self._relay_paint_status()
+
+    def _relay_add_order(self) -> None:
+        lab = (self.relay_add_var.get() or "").strip()
+        iid = self._trade_label_to_iid.get(lab, "")
+        if not iid or iid == self._relay_main_iid:
+            return
+        if any(e["iid"] == iid for e in self._relay_order_entries):
+            return
+        self._relay_order_entries.append(
+            {"iid": iid, "name": self._relay_name_from_label(lab, iid), "label": lab}
+        )
+        self._relay_status.setdefault(iid, "未开始")
+        self._relay_rebuild_order_list()
+        self._relay_paint_status()
+
+    def _relay_add_all(self) -> None:
+        for lab, iid in self._trade_label_to_iid.items():
+            if not iid or iid == self._relay_main_iid:
+                continue
+            if any(e["iid"] == iid for e in self._relay_order_entries):
+                continue
+            self._relay_order_entries.append(
+                {"iid": iid, "name": self._relay_name_from_label(lab, iid), "label": lab}
+            )
+            self._relay_status.setdefault(iid, "未开始")
+        self._relay_rebuild_order_list()
+        self._relay_paint_status()
+
+    def _relay_remove_order(self) -> None:
+        sel = list(self.relay_order_list.curselection())
+        if not sel:
+            return
+        drop = {
+            self._relay_order_entries[i]["iid"]
+            for i in sel
+            if 0 <= i < len(self._relay_order_entries)
+        }
+        self._relay_order_entries = [e for e in self._relay_order_entries if e["iid"] not in drop]
+        self._relay_rebuild_order_list()
+        self._relay_paint_status()
+
+    def _relay_move_order(self, delta: int) -> None:
+        sel = list(self.relay_order_list.curselection())
+        if len(sel) != 1:
+            return
+        i = sel[0]
+        j = i + delta
+        if j < 0 or j >= len(self._relay_order_entries):
+            return
+        entries = self._relay_order_entries
+        entries[i], entries[j] = entries[j], entries[i]
+        self._relay_rebuild_order_list()
+        self._relay_paint_status()
+        self.relay_order_list.selection_clear(0, tk.END)
+        self.relay_order_list.selection_set(j)
+        self.relay_order_list.see(j)
+
+    def _relay_paint_status(self) -> None:
+        if not hasattr(self, "relay_status_tree"):
+            return
+        tree = self.relay_status_tree
+        for item in tree.get_children():
+            tree.delete(item)
+        rows: list[tuple[str, str, str]] = []
+        if self._relay_main_iid:
+            rows.append(("起始", self._relay_main_iid, self._relay_main_name or self._relay_main_iid))
+        for n, entry in enumerate(self._relay_order_entries, start=1):
+            rows.append((str(n), entry["iid"], entry.get("name") or entry["iid"]))
+        alive = {iid for _role, iid, _name in rows}
+        self._relay_status = {
+            iid: self._relay_status.get(iid, "未开始") for iid in alive
+        }
+        for role, iid, name in rows:
+            tree.insert(
+                "",
+                tk.END,
+                iid=f"{role}:{iid}",
+                values=(
+                    role,
+                    name,
+                    self._relay_config_for_window(iid),
+                    self._relay_status.get(iid, "未开始"),
+                ),
+            )
+
+    def _relay_set_status(self, iid: str, text: str) -> None:
+        self._relay_status[str(iid)] = text
+
+        def paint() -> None:
+            self._relay_paint_status()
+
+        self.root.after(0, paint)
+
+    def start_relay(self) -> None:
+        if self._relay_running:
+            messagebox.showinfo("传递挑战", "已经在跑。", parent=self.root)
+            return
+        if not self._relay_main_iid:
+            lab = (self.relay_main_var.get() or "").strip()
+            iid = self._trade_label_to_iid.get(lab, "")
+            if iid:
+                self._relay_main_iid = iid
+                self._relay_main_name = self._relay_name_from_label(lab, iid)
+                self._relay_order_entries = [
+                    e for e in self._relay_order_entries if e["iid"] != iid
+                ]
+        if not self._relay_main_iid or not self._relay_order_entries:
+            self._relay_log("先选起始角色，并按顺序加入要执行的角色")
+            messagebox.showwarning(
+                "传递挑战", "先选起始角色，并按顺序加入要执行的角色。", parent=self.root
+            )
+            return
+        self._relay_gen += 1
+        gen = self._relay_gen
+        self._relay_running = True
+        self._relay_log_clear()
+        self._relay_log("开始传递")
+        threading.Thread(target=self._relay_work, args=(gen,), daemon=True).start()
+
+    def start_relay_solo(self) -> None:
+        if self._relay_running:
+            messagebox.showinfo("传递挑战", "已经在跑。", parent=self.root)
+            return
+        if not self._relay_main_iid:
+            lab = (self.relay_main_var.get() or "").strip()
+            iid = self._trade_label_to_iid.get(lab, "")
+            if iid:
+                self._relay_main_iid = iid
+                self._relay_main_name = self._relay_name_from_label(lab, iid)
+        if not self._relay_main_iid:
+            self._relay_log("先选起始角色")
+            messagebox.showwarning("传递挑战", "先选起始角色。", parent=self.root)
+            return
+        self._relay_gen += 1
+        gen = self._relay_gen
+        self._relay_running = True
+        self._relay_log_clear()
+        self._relay_log("开始独自挑战")
+        threading.Thread(target=self._relay_solo_work, args=(gen,), daemon=True).start()
+
+    def start_relay_once(self) -> None:
+        if self._relay_running:
+            messagebox.showinfo("传递挑战", "已经在跑。", parent=self.root)
+            return
+        if not self._relay_main_iid:
+            lab = (self.relay_main_var.get() or "").strip()
+            iid = self._trade_label_to_iid.get(lab, "")
+            if iid:
+                self._relay_main_iid = iid
+                self._relay_main_name = self._relay_name_from_label(lab, iid)
+                self._relay_order_entries = [
+                    e for e in self._relay_order_entries if e["iid"] != iid
+                ]
+        if not self._relay_main_iid or not self._relay_order_entries:
+            self._relay_log("先选起始角色，并加入下一个角色")
+            messagebox.showwarning(
+                "传递挑战", "先选起始角色，并在左侧加入下一个角色。", parent=self.root
+            )
+            return
+        self._relay_gen += 1
+        gen = self._relay_gen
+        self._relay_running = True
+        self._relay_log_clear()
+        self._relay_log("开始传递一次")
+        threading.Thread(target=self._relay_once_work, args=(gen,), daemon=True).start()
+
+    def stop_relay(self) -> None:
+        self._relay_gen += 1
+        self._relay_running = False
+        for iid in list(self._relay_iids):
+            try:
+                ipc.send_command(iid, "relay_stop")
+                ipc.send_command(iid, "trade_stop")
+            except Exception:
+                pass
+        self._relay_log("已停止")
+
+    def _relay_work(self, gen: int) -> None:
+        try:
+            self._relay_run(gen)
+        except Exception as exc:
+            self._relay_log("传递中断：" + str(exc))
+        finally:
+            if gen == getattr(self, "_relay_gen", 0):
+                self._relay_running = False
+
+    def _relay_solo_work(self, gen: int) -> None:
+        try:
+            self._relay_run_solo(gen)
+        except Exception as exc:
+            self._relay_log("独自挑战中断：" + str(exc))
+        finally:
+            if gen == getattr(self, "_relay_gen", 0):
+                self._relay_running = False
+
+    def _relay_once_work(self, gen: int) -> None:
+        try:
+            self._relay_run_once(gen)
+        except Exception as exc:
+            self._relay_log("传递一次中断：" + str(exc))
+        finally:
+            if gen == getattr(self, "_relay_gen", 0):
+                self._relay_running = False
+
+    def _relay_alive(self, gen: int) -> bool:
+        return gen == getattr(self, "_relay_gen", 0)
+
+    def _relay_log_clear(self) -> None:
+        def paint() -> None:
+            if not hasattr(self, "relay_log"):
+                return
+            self.relay_log.configure(state=tk.NORMAL)
+            self.relay_log.delete("1.0", tk.END)
+            self.relay_log.configure(state=tk.DISABLED)
+
+        self.root.after(0, paint)
+
+    def _relay_log(self, text: str) -> None:
+        def paint() -> None:
+            if not hasattr(self, "relay_log"):
+                return
+            self.relay_log.configure(state=tk.NORMAL)
+            self.relay_log.insert(tk.END, text + "\n")
+            self.relay_log.see(tk.END)
+            self.relay_log.configure(state=tk.DISABLED)
+
+        self.root.after(0, paint)
+
+    def _relay_digits(self, raw: object) -> str:
+        return "".join(ch for ch in str(raw or "") if ch.isdigit())
+
+    def _relay_parse_probe(self, msg: str) -> dict | None:
+        raw = str(msg or "")
+        pos = raw.find("已探测")
+        if pos < 0:
+            return None
+        body = raw[pos:]
+        head, _, rest = body.partition("#")
+        bank = -1
+        for part in head.replace("已探测", " ").split():
+            if part.startswith("bank="):
+                try:
+                    bank = int(part.split("=", 1)[1])
+                except ValueError:
+                    bank = -1
+        chars: list[dict] = []
+        for rec in rest.split("#"):
+            fields = rec.split("^")
+            if len(fields) < 8:
+                continue
+            try:
+                ident = fields[6].strip()
+                chars.append(
+                    {
+                        "pos": int(fields[0]),
+                        "lv": int(fields[1]),
+                        "empty": int(fields[2]),
+                        "battle": int(fields[3]) == 1,
+                        "name": fields[4],
+                        "plv": int(fields[5]),
+                        "id": "" if ident in ("", "-") else ident,
+                        "idx": int(fields[7]),
+                    }
+                )
+            except ValueError:
+                continue
+        if len(chars) != 5:
+            return None
+        return {"bank": bank, "chars": chars}
+
+    def _relay_parse_taken(self, msg: str) -> dict | None:
+        raw = str(msg or "")
+        pos = raw.find("已取出")
+        if pos < 0:
+            return None
+        fields = raw[pos + len("已取出") :].strip().split("^")
+        if len(fields) < 4:
+            return None
+        try:
+            ident = fields[2].strip()
+            return {
+                "name": fields[0].strip(),
+                "lv": int(fields[1]),
+                "id": "" if ident in ("", "-") else ident,
+                "idx": int(fields[3]),
+            }
+        except ValueError:
+            return None
+
+    def _relay_parse_taken_batch(self, msg: str) -> list[dict] | None:
+        raw = str(msg or "")
+        pos = raw.find("已取出多")
+        if pos < 0:
+            return None
+        pets: list[dict] = []
+        for rec in raw[pos + len("已取出多") :].split("#"):
+            rec = rec.strip()
+            if not rec:
+                continue
+            fields = rec.split("^")
+            if len(fields) < 5:
+                return None
+            try:
+                ident = fields[3].strip()
+                pets.append(
+                    {
+                        "slot": int(fields[0]),
+                        "name": fields[1].strip(),
+                        "lv": int(fields[2]),
+                        "id": "" if ident in ("", "-") else ident,
+                        "idx": int(fields[4]),
+                    }
+                )
+            except ValueError:
+                return None
+        if not pets:
+            return None
+        return pets
+
+    def _relay_pos_empty(self, chars, pos: int) -> int:
+        for who in chars or []:
+            try:
+                if int(who.get("pos") or 0) == pos:
+                    return int(who.get("empty") or 0)
+            except (TypeError, ValueError):
+                continue
+        return 0
+
+    def _relay_check_pair(self, giver: dict, receiver: dict) -> str:
+        gchars = giver.get("chars") or []
+        rchars = receiver.get("chars") or []
+        if len(gchars) != 5 or len(rchars) != 5:
+            return "人数不是5"
+        if int(giver.get("bank") or -1) < 3:
+            return "给出方超银不足3个空"
+        if int(receiver.get("bank") or -1) < 3:
+            return "接收方超银不足3个空"
+        if self._relay_pos_empty(gchars, 1) < 2:
+            return "给出方队长宠物空位不足2"
+        if self._relay_pos_empty(rchars, 1) < 3:
+            return "接收方队长宠物空位不足3"
+        for pos in range(2, 6):
+            if self._relay_pos_empty(rchars, pos) < 1:
+                return "接收方" + str(pos) + "号宠物空位不足1"
+        for i in range(5):
+            pet = gchars[i]
+            who = rchars[i]
+            if not pet.get("battle"):
+                return "给出方" + str(i + 1) + "号没有出战宠"
+            need_lv = int(pet.get("plv") or 0) - 5
+            if int(who.get("lv") or 0) < need_lv:
+                return (
+                    "接收方"
+                    + str(i + 1)
+                    + "号等级"
+                    + str(who.get("lv"))
+                    + " < 宠物"
+                    + str(pet.get("plv"))
+                    + "-5"
+                )
+        return ""
+
+    def _relay_account_for_window(self, iid: str):
+        try:
+            st = ipc.read_state(iid) or {}
+        except Exception:
+            st = {}
+        phone = self._relay_digits(st.get("phone") if isinstance(st, dict) else "")
+        if not phone:
+            return None
+        for acc in load_accounts():
+            if self._relay_digits(acc.phone) == phone:
+                return acc
+        return None
+
+    def _relay_challenge_steps(self, acc) -> list[tuple]:
+        """(kind, enabled, layer, 要打的提示, 不打的提示)。dojo / hell / crystal / gem 会进本。"""
+        return [
+            (
+                "dojo",
+                acc.relay_dojo,
+                acc.relay_dojo_layer,
+                "测试开始普通百人" + str(acc.relay_dojo_layer) + "层",
+                "不打百人" + str(acc.relay_dojo_layer) + "层",
+            ),
+            (
+                "hell",
+                acc.relay_hell,
+                acc.relay_hell_layer,
+                "测试开始噩梦百人" + str(acc.relay_hell_layer) + "层",
+                "不打噩梦百人" + str(acc.relay_hell_layer) + "层",
+            ),
+            (
+                "crystal",
+                acc.relay_crystal,
+                acc.relay_crystal_diff,
+                "测试开始挑战水晶之地难度" + str(acc.relay_crystal_diff),
+                "不打水晶之地难度" + str(acc.relay_crystal_diff),
+            ),
+            (
+                "gem",
+                acc.relay_gem,
+                acc.relay_gem_diff,
+                "测试开始挑战宝石圣域难度" + str(acc.relay_gem_diff),
+                "不打宝石圣域难度" + str(acc.relay_gem_diff),
+            ),
+            (
+                "tip",
+                acc.relay_illusion,
+                acc.relay_illusion_diff,
+                "测试开始挑战魔域幻境难度" + str(acc.relay_illusion_diff),
+                "不打魔域幻境难度" + str(acc.relay_illusion_diff),
+            ),
+        ]
+
+    def _relay_needs_mp_check(self, acc) -> bool:
+        """没勾噩梦百人，或噩梦层数低于 3，不查魔池。3 层及以上才查。"""
+        if not bool(getattr(acc, "relay_hell", False)):
+            return False
+        try:
+            layer = int(getattr(acc, "relay_hell_layer", 0) or 0)
+        except (TypeError, ValueError):
+            layer = 0
+        return layer >= 3
+
+    def _relay_run_script(self, person, iid: str, name: str, call, lines: list[str], paint, gen: int):
+        """噩梦百人勾选且层数不低于 3 时先补魔池。百人和噩梦先法兰治疗再打。水晶之地自己每轮治疗。取消返回 None，失败返回 False。"""
+        acc = self._relay_account_for_window(iid)
+        if acc is None:
+            lines.append(name + " 未对上账号")
+            paint()
+            return False
+        if self._relay_needs_mp_check(acc):
+            self._relay_set_status(person.id, "检查魔池")
+            lines.append(name + " 检查魔池")
+            paint()
+            ok, msg = call(iid, name, "relay_mp", timeout=180)
+            if not self._relay_alive(gen):
+                return None
+            if not ok:
+                lines.append(name + " 补魔失败")
+                paint()
+                return False
+        else:
+            if not bool(getattr(acc, "relay_hell", False)):
+                skip = "未设置噩梦百人，不查魔池"
+            else:
+                skip = "噩梦" + str(acc.relay_hell_layer) + "层，不查魔池"
+            self._relay_set_status(person.id, skip)
+            lines.append(name + " " + skip)
+            paint()
+        for kind, enabled, layer, start_text, skip_text in self._relay_challenge_steps(acc):
+            if not self._relay_alive(gen):
+                return None
+            text = start_text if enabled else skip_text
+            self._relay_set_status(person.id, text)
+            ok, _tip = call(iid, name, "relay_tip", timeout=20, text=text)
+            lines.append(name + " " + text)
+            paint()
+            if not self._relay_alive(gen):
+                return None
+            if not ok:
+                return False
+            run = {
+                "dojo": ("普通百人", "dojo_run", "layer", True, {}, "普通百人未打完", "普通百人打完"),
+                "hell": ("噩梦百人", "dojo_hell", "layer", True, {}, "噩梦百人未打完", "噩梦百人打完"),
+                "crystal": (
+                    "水晶之地",
+                    "crystal_challenge",
+                    "difficulty",
+                    False,
+                    {"max_wins": 3},
+                    "水晶之地未打完",
+                    "水晶之地打完",
+                ),
+                "gem": (
+                    "宝石圣域",
+                    "gem_challenge",
+                    "difficulty",
+                    False,
+                    {"max_wins": 3},
+                    "宝石圣域未打完",
+                    "宝石圣域打完",
+                ),
+            }.get(kind if enabled else "")
+            if run is None:
+                continue
+            title, cmd, param, heal_first, extra, fail_text, done_text = run
+            if heal_first:
+                self._relay_set_status(person.id, "法兰治疗")
+                lines.append(name + " 法兰治疗")
+                paint()
+                ok, _heal = call(iid, name, "flora_heal", timeout=300, town_only=False)
+                if not self._relay_alive(gen):
+                    return None
+                if not ok:
+                    lines.append(name + " 法兰治疗失败")
+                    paint()
+                    return False
+            self._relay_set_status(person.id, title)
+            lines.append(name + " " + title + " 目标" + str(layer))
+            paint()
+            params = {param: int(layer)}
+            params.update(extra)
+            ok, _run = call(iid, name, cmd, timeout=28800, **params)
+            if not self._relay_alive(gen):
+                return None
+            if not ok:
+                lines.append(name + " " + fail_text)
+                paint()
+                return False
+            lines.append(name + " " + done_text)
+            paint()
+        return True
+
+    def _relay_run(self, gen: int) -> None:
+        class Who:
+            def __init__(self, iid: str, name: str) -> None:
+                self.id = iid
+                self.iid = iid
+                self.label = name
+
+        main_iid = self._relay_main_iid
+        order_entries = [dict(e) for e in self._relay_order_entries if e.get("iid") != main_iid]
+        if not main_iid or not order_entries:
+            self._relay_log("先选起始角色，并按顺序加入要执行的角色")
+            return
+        main = Who(main_iid, self._relay_main_name or main_iid)
+        order = [Who(e["iid"], e.get("name") or e["iid"]) for e in order_entries]
+        people = [main] + order
+        windows: dict[str, tuple[str, str]] = {}
+        iids: list[str] = []
+        for who in people:
+            if not ipc.bridge_alive(who.iid):
+                self._relay_set_status(who.id, "不在线")
+                self._relay_log(who.label + " 不在线")
+                return
+            windows[who.id] = (who.iid, who.label)
+            iids.append(who.iid)
+        self._relay_iids = iids
+        lines: list[str] = []
+
+        def paint() -> None:
+            if not self._relay_alive(gen):
+                return
+            text = "\n".join(lines)
+
+            def ui() -> None:
+                if not hasattr(self, "relay_log"):
+                    return
+                self.relay_log.configure(state=tk.NORMAL)
+                self.relay_log.delete("1.0", tk.END)
+                self.relay_log.insert(tk.END, text)
+                self.relay_log.see(tk.END)
+                self.relay_log.configure(state=tk.DISABLED)
+
+            self.root.after(0, ui)
+
+        def call(iid: str, who: str, cmd: str, timeout: float = 90.0, **params):
+            if not self._relay_alive(gen):
+                return False, "已停止"
+            return self._start_and_wait(
+                iid,
+                who,
+                cmd,
+                lines,
+                paint,
+                gen,
+                timeout=timeout,
+                gen_attr="_relay_gen",
+                **params,
+            )
+
+        def stop_at(acc: AccountProfile, why: str) -> None:
+            self._relay_set_status(acc.id, why)
+            lines.append(acc.label + " " + why)
+            paint()
+
+        main_iid, main_name = windows[main.id]
+        self._relay_set_status(main.id, "检查出战宠")
+        lines.append("检查主号出战宠")
+        paint()
+        ok, msg = call(main_iid, main_name, "relay_pet_scan", timeout=20)
+        if not self._relay_alive(gen):
+            return
+        info = self._relay_parse_probe(msg)
+        if not ok or info is None:
+            stop_at(main, "读不出出战宠")
+            return
+        for pet in info["chars"]:
+            if not pet.get("battle"):
+                stop_at(main, str(pet["pos"]) + "号没有出战宠")
+                return
+            lines.append(
+                str(pet["pos"])
+                + "号 角色"
+                + str(pet["lv"])
+                + " 出战 "
+                + str(pet["name"])
+                + str(pet["plv"])
+            )
+        paint()
+
+        lines.append("全体回城点1，切2线")
+        paint()
+        for acc in people:
+            if not self._relay_alive(gen):
+                return
+            iid, name = windows[acc.id]
+            self._relay_set_status(acc.id, "回城切线")
+            ok, _msg = call(iid, name, "relay_home", timeout=70)
+            if not ok:
+                stop_at(acc, "回城切线失败")
+                return
+
+        self._relay_set_status(main.id, "脚本执行中")
+        paint()
+        script_ok = self._relay_run_script(main, main_iid, main_name, call, lines, paint, gen)
+        if script_ok is None or not self._relay_alive(gen):
+            return
+        if not script_ok:
+            self._relay_set_status(main.id, "脚本失败，继续传递")
+            lines.append(main.label + " 脚本失败，继续传递")
+        else:
+            self._relay_set_status(main.id, "脚本完成")
+            lines.append(main.label + " 脚本完成")
+        paint()
+
+        giver = main
+        for receiver in order + [main]:
+            if not self._relay_alive(gen):
+                return
+            hopped = self._relay_transfer_hop(
+                giver, receiver, windows, call, lines, paint, gen, stop_at
+            )
+            if hopped is None or not self._relay_alive(gen):
+                return
+            if not hopped:
+                return
+            if receiver.id == main.id:
+                self._relay_set_status(main.id, "已接回")
+                lines.append("已传回主号，结束")
+                paint()
+                for acc in order:
+                    self._relay_set_status(acc.id, "完成")
+                return
+            self._relay_set_status(receiver.id, "脚本执行中")
+            paint()
+            r_iid, r_name = windows[receiver.id]
+            script_ok = self._relay_run_script(
+                receiver, r_iid, r_name, call, lines, paint, gen
+            )
+            if script_ok is None or not self._relay_alive(gen):
+                return
+            if not script_ok:
+                self._relay_set_status(receiver.id, "脚本失败，继续传递")
+                lines.append(receiver.label + " 脚本失败，继续传递")
+            else:
+                self._relay_set_status(receiver.id, "脚本完成")
+                lines.append(receiver.label + " 脚本完成")
+            paint()
+            giver = receiver
+
+    def _relay_transfer_hop(
+        self, giver, receiver, windows, call, lines, paint, gen, stop_at
+    ):
+        """一跳：回城切线、条件、两轮交易、给出方设置最高出战。取消 None，失败 False。"""
+        if not self._relay_alive(gen):
+            return None
+        g_iid, g_name = windows[giver.id]
+        r_iid, r_name = windows[receiver.id]
+        self._relay_set_status(giver.id, "回城切线")
+        self._relay_set_status(receiver.id, "回城切线")
+        lines.append(giver.label + " → " + receiver.label + " 回城切线")
+        paint()
+        ok, _msg = call(g_iid, g_name, "relay_home", timeout=70)
+        if not self._relay_alive(gen):
+            return None
+        if not ok:
+            stop_at(giver, "回城切线失败")
+            return False
+        ok, _msg = call(r_iid, r_name, "relay_home", timeout=70)
+        if not self._relay_alive(gen):
+            return None
+        if not ok:
+            stop_at(receiver, "回城切线失败")
+            return False
+        self._relay_set_status(giver.id, "检查条件")
+        self._relay_set_status(receiver.id, "检查条件")
+        ok, gmsg = call(g_iid, g_name, "relay_pet_probe", timeout=40)
+        if not self._relay_alive(gen):
+            return None
+        if not ok:
+            stop_at(giver, "读超银失败")
+            return False
+        ok, rmsg = call(r_iid, r_name, "relay_pet_probe", timeout=40)
+        if not self._relay_alive(gen):
+            return None
+        if not ok:
+            stop_at(receiver, "读超银失败")
+            return False
+        ginfo = self._relay_parse_probe(gmsg)
+        rinfo = self._relay_parse_probe(rmsg)
+        if ginfo is None or rinfo is None:
+            stop_at(giver, "宠物资料不完整")
+            return False
+        why = self._relay_check_pair(ginfo, rinfo)
+        if why:
+            stop_at(giver, why)
+            stop_at(receiver, why)
+            return False
+        for acc, iid, name in (
+            (giver, g_iid, g_name),
+            (receiver, r_iid, r_name),
+        ):
+            code, err = self._resolve_trade_secondary_code(iid)
+            if code is None:
+                stop_at(acc, "二级码：" + err)
+                return False
+            ok, _msg = call(iid, name, "trade_security_verify", timeout=40, code=code or "")
+            if not self._relay_alive(gen):
+                return None
+            if not ok:
+                stop_at(acc, "二级验证失败")
+                return False
+        rounds = ((1, 2, 3), (4, 5))
+        for round_no, slots in enumerate(rounds, start=1):
+            if not self._relay_alive(gen):
+                return None
+            slot_text = "、".join(str(s) for s in slots)
+            self._relay_set_status(giver.id, "第" + str(round_no) + "轮取出")
+            self._relay_set_status(receiver.id, "第" + str(round_no) + "轮接收")
+            lines.append(
+                giver.label + " 第" + str(round_no) + "轮 " + slot_text + "号 → " + receiver.label
+            )
+            paint()
+            ok, taken_msg = call(
+                g_iid,
+                g_name,
+                "relay_pet_lift_batch",
+                timeout=240,
+                slots=",".join(str(s) for s in slots),
+            )
+            if not self._relay_alive(gen):
+                return None
+            taken = self._relay_parse_taken_batch(taken_msg)
+            if not ok or taken is None or len(taken) != len(slots):
+                stop_at(giver, "第" + str(round_no) + "轮取出失败")
+                return False
+            indexes = ",".join(str(int(pet["idx"])) for pet in taken)
+            ok, trade_msg = self._relay_trade_pet(
+                g_iid,
+                g_name,
+                r_iid,
+                r_name,
+                indexes,
+                len(taken),
+                lines,
+                paint,
+                gen,
+            )
+            if not self._relay_alive(gen):
+                return None
+            if not ok:
+                stop_at(giver, "第" + str(round_no) + "轮交易失败")
+                lines.append(trade_msg)
+                paint()
+                return False
+            pets = "#".join(
+                str(pet["name"])
+                + "^"
+                + str(int(pet["lv"]))
+                + "^"
+                + (str(pet["id"]) if pet.get("id") else "-")
+                for pet in taken
+            )
+            ok, _msg = call(
+                r_iid,
+                r_name,
+                "relay_pet_place_batch",
+                timeout=240,
+                slots=",".join(str(int(pet["slot"])) for pet in taken),
+                pets=pets,
+            )
+            if not self._relay_alive(gen):
+                return None
+            if not ok:
+                stop_at(receiver, "第" + str(round_no) + "轮分发失败")
+                return False
+        self._relay_set_status(giver.id, "设置最高出战")
+        lines.append(giver.label + " 每个角色把最高等级宠物设出战")
+        paint()
+        ok, _msg = call(g_iid, g_name, "relay_pet_top", timeout=40)
+        if not self._relay_alive(gen):
+            return None
+        if not ok:
+            stop_at(giver, "设置最高出战失败")
+            return False
+        return True
+
+    def _relay_run_once(self, gen: int) -> None:
+        """起始角色传给左侧第一个。不跑挑战。"""
+
+        class Who:
+            def __init__(self, iid: str, name: str) -> None:
+                self.id = iid
+                self.iid = iid
+                self.label = name
+
+        main_iid = self._relay_main_iid
+        order_entries = [dict(e) for e in self._relay_order_entries if e.get("iid") != main_iid]
+        if not main_iid or not order_entries:
+            self._relay_log("先选起始角色，并加入下一个角色")
+            return
+        main = Who(main_iid, self._relay_main_name or main_iid)
+        nxt = Who(order_entries[0]["iid"], order_entries[0].get("name") or order_entries[0]["iid"])
+        windows: dict[str, tuple[str, str]] = {}
+        iids: list[str] = []
+        for who in (main, nxt):
+            if not ipc.bridge_alive(who.iid):
+                self._relay_set_status(who.id, "不在线")
+                self._relay_log(who.label + " 不在线")
+                return
+            windows[who.id] = (who.iid, who.label)
+            iids.append(who.iid)
+        self._relay_iids = iids
+        lines: list[str] = []
+
+        def paint() -> None:
+            if not self._relay_alive(gen):
+                return
+            text = "\n".join(lines)
+
+            def ui() -> None:
+                if not hasattr(self, "relay_log"):
+                    return
+                self.relay_log.configure(state=tk.NORMAL)
+                self.relay_log.delete("1.0", tk.END)
+                self.relay_log.insert(tk.END, text)
+                self.relay_log.see(tk.END)
+                self.relay_log.configure(state=tk.DISABLED)
+
+            self.root.after(0, ui)
+
+        def call(iid: str, who: str, cmd: str, timeout: float = 90.0, **params):
+            if not self._relay_alive(gen):
+                return False, "已停止"
+            return self._start_and_wait(
+                iid,
+                who,
+                cmd,
+                lines,
+                paint,
+                gen,
+                timeout=timeout,
+                gen_attr="_relay_gen",
+                **params,
+            )
+
+        def stop_at(acc, why: str) -> None:
+            self._relay_set_status(acc.id, why)
+            lines.append(acc.label + " " + why)
+            paint()
+
+        lines.append(main.label + " 只传递给 " + nxt.label)
+        paint()
+        hopped = self._relay_transfer_hop(
+            main, nxt, windows, call, lines, paint, gen, stop_at
+        )
+        if hopped is None or not self._relay_alive(gen):
+            return
+        if not hopped:
+            return
+        self._relay_set_status(main.id, "已交出")
+        self._relay_set_status(nxt.id, "已接过")
+        lines.append("传递一次完成")
+        paint()
+
+    def _relay_run_solo(self, gen: int) -> None:
+        """起始角色自己打一轮。不查出战宠，不回城切线，不传宠。"""
+
+        class Who:
+            def __init__(self, iid: str, name: str) -> None:
+                self.id = iid
+                self.iid = iid
+                self.label = name
+
+        main_iid = self._relay_main_iid
+        if not main_iid:
+            self._relay_log("先选起始角色")
+            return
+        main = Who(main_iid, self._relay_main_name or main_iid)
+        if not ipc.bridge_alive(main.iid):
+            self._relay_set_status(main.id, "不在线")
+            self._relay_log(main.label + " 不在线")
+            return
+        self._relay_iids = [main.iid]
+        lines: list[str] = []
+
+        def paint() -> None:
+            if not self._relay_alive(gen):
+                return
+            text = "\n".join(lines)
+
+            def ui() -> None:
+                if not hasattr(self, "relay_log"):
+                    return
+                self.relay_log.configure(state=tk.NORMAL)
+                self.relay_log.delete("1.0", tk.END)
+                self.relay_log.insert(tk.END, text)
+                self.relay_log.see(tk.END)
+                self.relay_log.configure(state=tk.DISABLED)
+
+            self.root.after(0, ui)
+
+        def call(iid: str, who: str, cmd: str, timeout: float = 90.0, **params):
+            if not self._relay_alive(gen):
+                return False, "已停止"
+            return self._start_and_wait(
+                iid,
+                who,
+                cmd,
+                lines,
+                paint,
+                gen,
+                timeout=timeout,
+                gen_attr="_relay_gen",
+                **params,
+            )
+
+        self._relay_set_status(main.id, "脚本执行中")
+        lines.append(main.label + " 独自挑战")
+        paint()
+        script_ok = self._relay_run_script(main, main.iid, main.label, call, lines, paint, gen)
+        if script_ok is None or not self._relay_alive(gen):
+            return
+        if not script_ok:
+            self._relay_set_status(main.id, "脚本失败")
+            lines.append(main.label + " 脚本失败")
+        else:
+            self._relay_set_status(main.id, "脚本完成")
+            lines.append(main.label + " 脚本完成")
+        paint()
+
+    def _relay_trade_pet(
+        self,
+        giver_iid: str,
+        giver_name: str,
+        recv_iid: str,
+        recv_name: str,
+        pet_indexes: str,
+        count: int,
+        lines: list[str],
+        paint,
+        gen: int,
+    ) -> tuple[bool, str]:
+        uid_a = self._trade_uid_from_state(ipc.read_state(giver_iid))
+        uid_b = self._trade_uid_from_state(ipc.read_state(recv_iid))
+        if not uid_a or not uid_b:
+            return False, "读不到角色"
+        before_b = int((ipc.read_state(recv_iid) or {}).get("ctrl_unix") or 0)
+        req = ipc.send_command(
+            recv_iid, "relay_pet_recv", expect_uid=uid_a, count=int(count)
+        )
+        ok, ack = ipc.wait_ack(recv_iid, req, timeout=8)
+        msg = str((ack or {}).get("msg") or "")
+        if not ok or not msg.startswith("已启动"):
+            return False, "接收未启动 " + msg
+        lines.append("执行中 " + recv_name + "：" + msg)
+        idx_b = len(lines) - 1
+        paint()
+        time.sleep(0.4)
+        if not self._relay_alive(gen):
+            return False, "已停止"
+        before_a = int((ipc.read_state(giver_iid) or {}).get("ctrl_unix") or 0)
+        req = ipc.send_command(
+            giver_iid, "relay_pet_send", partner_uid=uid_b, pet_indexes=pet_indexes
+        )
+        ok, ack = ipc.wait_ack(giver_iid, req, timeout=8)
+        msg = str((ack or {}).get("msg") or "")
+        if not ok or not msg.startswith("已启动"):
+            return False, "发起未启动 " + msg
+        lines.append("执行中 " + giver_name + "：" + msg)
+        idx_a = len(lines) - 1
+        paint()
+        done = self._wait_ctrl_pair(
+            [
+                {
+                    "iid": recv_iid,
+                    "name": recv_name,
+                    "before": before_b,
+                    "idx": idx_b,
+                    "miss": 0,
+                    "ok": False,
+                    "msg": "",
+                },
+                {
+                    "iid": giver_iid,
+                    "name": giver_name,
+                    "before": before_a,
+                    "idx": idx_a,
+                    "miss": 0,
+                    "ok": False,
+                    "msg": "",
+                },
+            ],
+            lines,
+            paint,
+            gen,
+            "_relay_gen",
+            timeout=100,
+        )
+        if not done:
+            return False, "已停止"
+        detail = " / ".join(
+            (item.get("name") or "") + "：" + (item.get("msg") or "") for item in done
+        )
+        if not all(bool(item.get("ok")) for item in done):
+            return False, "交易没有成功 " + detail
+        self._relay_log("交易完成，等 1 秒再出战。 " + detail)
+        time.sleep(1)
+        if not self._relay_alive(gen):
+            return False, "已停止"
+        return True, "已交易"
 
     def _build_pet_trade_tab(self, tab: ttk.Frame) -> None:
         ttk.Label(

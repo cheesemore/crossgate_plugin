@@ -11,7 +11,9 @@ using System.Reflection;
 /// 不管堆叠多少都整格取出。窗口标题每秒显示距下次提取的倒计时。提不出的格子跳过，不关开关。
 /// 不需要自动采集：对账号所有在线角色逐个请求采集数据，已采物品共 5 格。
 /// 战斗页每 30 场仍只提满 999 的格子；脚本页每 15 分钟把格子里剩下的全部取出。
-/// 发包：SendArea("取出物品到账号仓库", uid, index+1, pile)。
+/// 脚本页这一轮按名字分流：兽皮、亚留特狮子的皮、蕃茄、海贼剑、钝刀删除；腐烂的皮、破破烂烂的剑取出到身上。其余仍进账号仓库。
+/// 中控一次性提取、一次性删除不走这份名单。
+/// 发包：账号仓库 SendArea("取出物品到账号仓库")；身上 SendArea("取出物品")；删除 SendArea("删除物品")。
 /// 节奏：状态机 + 主线程 Timer；按角色 uid 取数/提取（只改 SelectPlayerUid，不发头像切换）。
 /// 空格子同一拍看完。回包到了就继续，不再固定多等。
 /// 角色覆盖：MultiInfo 在线角色（五开）→ 当前队伍 → 保底主角色。
@@ -27,6 +29,16 @@ public static class SeqChapterAreaExtract
 
     /// <summary>每角色采集仓库格数。</summary>
     private const int SlotCount = 5;
+
+    /// <summary>脚本页提取：这些名字整格删除。中控一次性提取不用。</summary>
+    private static readonly string[] ScriptDeleteNames = { "兽皮", "亚留特狮子的皮", "蕃茄", "海贼剑", "钝刀" };
+
+    /// <summary>脚本页提取：这些名字取出到身上，不进账号仓库。中控一次性提取不用。</summary>
+    private static readonly string[] ScriptBagNames = { "腐烂的皮", "破破烂烂的剑" };
+
+    private const int SlotActBank = 1;
+    private const int SlotActDelete = 2;
+    private const int SlotActBag = 3;
 
     /// <summary>节奏 tick 间隔（秒）。</summary>
     private const float StepSec = 0.05f;
@@ -104,6 +116,12 @@ public static class SeqChapterAreaExtract
     private static bool _thisRoundOnceAll;
     private static bool _thisRoundDelete;
     private static int _sentPile;
+    /// <summary>仅脚本页循环这一轮。中控一次性提取、删除、战斗页满格提取都不分流。</summary>
+    private static bool _applyScriptItemRules;
+    private static int _slotAct;
+    private static int _deleteCount;
+    private static int _bagCount;
+    private static int _bankCount;
 
     private static bool _areaHooked;
     private static Action<object> _onAreaEvent;
@@ -512,6 +530,8 @@ public static class SeqChapterAreaExtract
         _thisRoundDelete = false;
         _onceExtractAll = false;
         _onceDeleteAll = false;
+        _applyScriptItemRules = false;
+        _slotAct = 0;
     }
 
     private static void StepExtractOnce()
@@ -552,12 +572,17 @@ public static class SeqChapterAreaExtract
 
                 _forceRun = false;
                 _pendingEvent = false;
+                _applyScriptItemRules = ScriptLoopEnabled && !_onceExtractAll && !_onceDeleteAll;
                 _thisRoundDelete = _onceDeleteAll;
                 _roundDelete = _onceDeleteAll;
                 _thisRoundOnceAll = _onceExtractAll;
                 _roundExtractAll = ScriptLoopEnabled || _onceExtractAll || _onceDeleteAll;
                 _onceExtractAll = false;
                 _onceDeleteAll = false;
+                _slotAct = 0;
+                _deleteCount = 0;
+                _bagCount = 0;
+                _bankCount = 0;
                 _pipelineRunning = true;
                 _state = StCollect;
                 return;
@@ -656,10 +681,10 @@ public static class SeqChapterAreaExtract
                 }
 
                 var uid = _uids[_uidIndex];
-                var pile = ReadSlotPile(uid, _slotIndex);
-                var take = _roundExtractAll ? pile > 0 : pile >= FullPile;
-                if (take)
+                var act = DecideSlotAct(uid, _slotIndex);
+                if (act != 0)
                 {
+                    _slotAct = act;
                     _fullSlotCount++;
                     _attempt = 0;
                     _state = StExtract;
@@ -672,18 +697,20 @@ public static class SeqChapterAreaExtract
             case StExtract:
             {
                 var uid = _uids[_uidIndex];
-                var pile = ReadSlotPile(uid, _slotIndex);
-                var take = _roundExtractAll ? pile > 0 : pile >= FullPile;
-                if (!take)
+                var act = DecideSlotAct(uid, _slotIndex);
+                if (act == 0)
                 {
                     _state = StAdvanceSlot;
                     return;
                 }
 
-                _sentPile = pile;
-                var sent = _roundDelete
+                _slotAct = act;
+                _sentPile = ReadSlotPile(uid, _slotIndex);
+                var sent = _roundDelete || act == SlotActDelete
                     ? SendDeleteItem(uid, _slotIndex)
-                    : SendTakeOutToAccountBank(uid, _slotIndex, pile);
+                    : act == SlotActBag
+                        ? SendTakeOutToBag(uid, _slotIndex, _sentPile)
+                        : SendTakeOutToAccountBank(uid, _slotIndex, _sentPile);
                 if (sent)
                 {
                     _lastSendMs = NowMs();
@@ -729,8 +756,7 @@ public static class SeqChapterAreaExtract
                 {
                     if (cur <= 0)
                     {
-                        _extractedCount++;
-                        _scriptExtractFailCount = 0;
+                        NoteSlotCleared();
                         _state = StAdvanceSlot;
                         return;
                     }
@@ -754,9 +780,7 @@ public static class SeqChapterAreaExtract
 
                 if (cur < FullPile)
                 {
-                    _extractedCount++;
-                    // 本轮有成功：清零跳过计数，避免偶发超时累积吓人
-                    _scriptExtractFailCount = 0;
+                    NoteSlotCleared();
                     _state = StAdvanceSlot;
                     return;
                 }
@@ -830,7 +854,10 @@ public static class SeqChapterAreaExtract
                         ? "一键采集删除：删除 " + _extractedCount + " 格"
                         : _thisRoundOnceAll
                         ? "一键采集提取：提取 " + _extractedCount + " 格到账号银行"
-                        : ScriptLoopEnabled
+                        : _applyScriptItemRules
+                            ? "提取采集物：删除 " + _deleteCount + " 格，身上 " + _bagCount
+                              + " 格，银行 " + _bankCount + " 格"
+                            : ScriptLoopEnabled
                             ? "提取采集物：本轮提取 " + _extractedCount + " 格到账号银行"
                             : "自动提取：本轮提取 " + _extractedCount + " 格到账号银行");
                 }
@@ -842,6 +869,8 @@ public static class SeqChapterAreaExtract
                 _thisRoundOnceAll = false;
                 _thisRoundDelete = false;
                 _roundDelete = false;
+                _applyScriptItemRules = false;
+                _slotAct = 0;
 
                 _state = StIdle;
                 if (!IsPipelineActive())
@@ -1207,6 +1236,116 @@ public static class SeqChapterAreaExtract
         send.Invoke(cm, new object[] { "获取数据", uid, 0, 0, -1, 0 });
     }
 
+    /// <summary>0=跳过。脚本页名单优先于进仓库；其它轮次仍整格进账号仓库。</summary>
+    private static int DecideSlotAct(string uid, int slotIndex)
+    {
+        var pile = ReadSlotPile(uid, slotIndex);
+        if (pile < 0)
+        {
+            return 0;
+        }
+
+        var take = _roundExtractAll ? pile > 0 : pile >= FullPile;
+        if (!take)
+        {
+            return 0;
+        }
+
+        if (_roundDelete)
+        {
+            return SlotActDelete;
+        }
+
+        if (!_applyScriptItemRules)
+        {
+            return SlotActBank;
+        }
+
+        var name = ReadSlotName(uid, slotIndex);
+        if (NameListed(name, ScriptDeleteNames))
+        {
+            return SlotActDelete;
+        }
+
+        if (NameListed(name, ScriptBagNames))
+        {
+            return SlotActBag;
+        }
+
+        return SlotActBank;
+    }
+
+    private static void NoteSlotCleared()
+    {
+        _extractedCount++;
+        _scriptExtractFailCount = 0;
+        if (_slotAct == SlotActDelete)
+        {
+            _deleteCount++;
+        }
+        else if (_slotAct == SlotActBag)
+        {
+            _bagCount++;
+        }
+        else
+        {
+            _bankCount++;
+        }
+    }
+
+    private static bool NameListed(string name, string[] names)
+    {
+        if (string.IsNullOrEmpty(name) || names == null)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < names.Length; i++)
+        {
+            if (string.Equals(name, names[i], StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static string ReadSlotName(string uid, int slotIndex)
+    {
+        try
+        {
+            var area = ReadAreaData(uid);
+            if (area == null)
+            {
+                return "";
+            }
+
+            var have = GetMember(area, "Itemhave") as IEnumerable;
+            if (have == null)
+            {
+                return "";
+            }
+
+            var idx = 0;
+            foreach (var item in have)
+            {
+                if (item != null && idx == slotIndex)
+                {
+                    return (Convert.ToString(GetMember(item, "Name") ?? "") ?? "").Trim();
+                }
+
+                idx++;
+            }
+
+            return "";
+        }
+        catch
+        {
+            return "";
+        }
+    }
+
     /// <summary>对齐面板：SendArea("取出物品到账号仓库", uid, index+1, num) 提取到账号银行。</summary>
     private static bool SendTakeOutToAccountBank(string uid, int index, int pile)
     {
@@ -1230,6 +1369,31 @@ public static class SeqChapterAreaExtract
 
         // 与 CollectionPanel.OnTakeItemCallback 一致：SendArea(type, uid, index+1, num, -1, 0)
         send.Invoke(cm, new object[] { "取出物品到账号仓库", uid, index + 1, pile, -1, 0 });
+        return true;
+    }
+
+    /// <summary>对齐面板未勾仓库：SendArea("取出物品", uid, index+1, num) 提取到身上。</summary>
+    private static bool SendTakeOutToBag(string uid, int index, int pile)
+    {
+        var cm = GetManagerInstance("CollectionManager");
+        if (cm == null)
+        {
+            return false;
+        }
+
+        var send = FindMethod(cm.GetType(), "SendArea",
+            new[] { typeof(string), typeof(string), typeof(int), typeof(int), typeof(int), typeof(int) });
+        if (send == null)
+        {
+            send = FindMethodByParams(cm.GetType(), "SendArea", 6);
+        }
+
+        if (send == null)
+        {
+            return false;
+        }
+
+        send.Invoke(cm, new object[] { "取出物品", uid, index + 1, pile, -1, 0 });
         return true;
     }
 

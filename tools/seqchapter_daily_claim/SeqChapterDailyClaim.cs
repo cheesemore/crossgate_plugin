@@ -34,7 +34,7 @@ public static class SeqChapterDailyClaim
     /// <summary>内置默认礼包码（无外部文件时使用）。</summary>
     private static readonly string[] DefaultNewbieGiftCodes =
     {
-        "mlbb1121",
+        "mlbb1209",
         "VIP666",
         "VIP777",
         "VIP888",

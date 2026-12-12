@@ -12,7 +12,7 @@ public static partial class SeqChapterTestUi
 
     private static readonly string[] GiftCodeDefaults =
     {
-        "mlbb1121",
+        "mlbb1209",
         "VIP666",
         "VIP777",
         "VIP888",

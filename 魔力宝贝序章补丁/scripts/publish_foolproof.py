@@ -475,6 +475,11 @@ def build_exe(
         if name == "seqchapter_test_ui" and not self_use and not advanced:
             _hide_baptism_for_fusion(seal_dst)
             _hide_baptism_for_fusion(tools_dst)
+            _hide_relic_new_for_fusion(seal_dst)
+            _hide_relic_new_for_fusion(tools_dst)
+        if name == "seqchapter_test_ui" and (self_use or advanced):
+            _hide_relic_old_for_pack(seal_dst)
+            _hide_relic_old_for_pack(tools_dst)
 
     # 超级AI 档位表 + 进战形象默认配置（运行时从游戏根/tools 或开发路径加载）
     tools_root = out_dir / "tools"
@@ -523,6 +528,26 @@ def build_exe(
         (out_dir / "带龙族.flag").write_text("1\n", encoding="utf-8")
     print(f"[OK] {out_dir}")
     return out_dir
+
+
+_CRAFT_RECIPE_FILES = (
+    "other_tbrecipeinfodescconfig.bytes",
+    "other_tbrecipetypelistconfig.bytes",
+    "item_tbitemconfig.bytes",
+)
+
+
+def _copy_craft_recipes(launcher_dir: Path) -> None:
+    """中控制造页读本地配方表。打进 exe 旁边，打包后才能列出装备。"""
+    src_dir = GAME_ROOT / "tools" / "_config_extract" / "excelgeneral"
+    dst = launcher_dir / "tools" / "_config_extract" / "excelgeneral"
+    dst.mkdir(parents=True, exist_ok=True)
+    for name in _CRAFT_RECIPE_FILES:
+        src = src_dir / name
+        if not src.is_file():
+            raise FileNotFoundError(f"缺少制造配方表: {src}")
+        shutil.copy2(src, dst / name)
+    print(f"[OK] 制造配方表 -> {dst}")
 
 
 def _build_launcher_exe(
@@ -657,6 +682,7 @@ def _build_launcher_exe(
     if dst.is_dir():
         shutil.rmtree(dst, ignore_errors=True)
     shutil.copytree(built_dir, dst)
+    _copy_craft_recipes(dst)
     print(f"[OK] 中控目录 -> {dst}")
 
 
@@ -780,6 +806,30 @@ def _assert_baptism_pack(folder: Path, app_name: str) -> None:
     print(f"[VERIFY] {app_name} 感恩循环=保留")
 
 
+def _assert_relic_new_pack(folder: Path, app_name: str) -> None:
+    """融合版只留原版魔物遗迹。高阶版、自用版只留魔物遗迹新。"""
+    fusion = app_name == APP_NAME
+    copies = [
+        folder / "patcher" / "seqchapter_test_ui" / "SeqChapterTestUi.cs",
+        folder / "tools" / "seqchapter_test_ui" / "SeqChapterTestUi.cs",
+    ]
+    for cs in copies:
+        if not cs.is_file():
+            raise RuntimeError(f"发布目录缺少 {cs}")
+        text = cs.read_text(encoding="utf-8")
+        new_hidden = "private const bool EnableRelicNew = false;" in text
+        old_hidden = "private const bool EnableRelicOld = false;" in text
+        if fusion:
+            if not new_hidden or old_hidden:
+                raise RuntimeError(f"{app_name} 遗迹开关不对: {cs}")
+        elif new_hidden or not old_hidden:
+            raise RuntimeError(f"{app_name} 遗迹开关不对: {cs}")
+    if fusion:
+        print(f"[VERIFY] {app_name} 魔物遗迹=原版 魔物遗迹新=隐藏")
+    else:
+        print(f"[VERIFY] {app_name} 魔物遗迹=隐藏 魔物遗迹新=保留")
+
+
 def _disable_dojo_roster_for_foolproof(folder: Path) -> None:
     """傻瓜包不带百人怪物记录。只改包内副本，不动仓库源码。"""
     cs = folder / "DojoRosterRecord.cs"
@@ -832,10 +882,6 @@ def _disable_private_scripts_for_foolproof(folder: Path) -> None:
             "private const bool EnablePrivateKaramay = false;",
         ),
         (
-            "private const bool EnablePrivateStowaway = true;",
-            "private const bool EnablePrivateStowaway = false;",
-        ),
-        (
             "private const bool EnablePrivateNinjaJob = true;",
             "private const bool EnablePrivateNinjaJob = false;",
         ),
@@ -850,6 +896,34 @@ def _disable_private_scripts_for_foolproof(folder: Path) -> None:
         text = text.replace(old, new, 1)
     cs.write_text(text, encoding="utf-8")
     print(f"[OK] 傻瓜包已关闭私有脚本 {cs}")
+
+
+def _hide_relic_old_for_pack(folder: Path) -> None:
+    """高阶版、自用版不带原版魔物遗迹。融合版不调用。"""
+    cs = folder / "SeqChapterTestUi.cs"
+    if not cs.is_file():
+        raise FileNotFoundError(f"缺少 {cs}")
+    text = cs.read_text(encoding="utf-8")
+    old = "private const bool EnableRelicOld = true;"
+    new = "private const bool EnableRelicOld = false;"
+    if old not in text:
+        raise RuntimeError(f"SeqChapterTestUi.cs 缺少 {old}，无法隐藏原版魔物遗迹")
+    cs.write_text(text.replace(old, new, 1), encoding="utf-8")
+    print(f"[OK] 已隐藏原版魔物遗迹 {cs}")
+
+
+def _hide_relic_new_for_fusion(folder: Path) -> None:
+    """融合版不带魔物遗迹新，护航页保持原布局。高阶版、自用版不调用。"""
+    cs = folder / "SeqChapterTestUi.cs"
+    if not cs.is_file():
+        raise FileNotFoundError(f"融合版缺少 {cs}")
+    text = cs.read_text(encoding="utf-8")
+    old = "private const bool EnableRelicNew = true;"
+    new = "private const bool EnableRelicNew = false;"
+    if old not in text:
+        raise RuntimeError(f"SeqChapterTestUi.cs 缺少 {old}，无法从融合版隐藏魔物遗迹新")
+    cs.write_text(text.replace(old, new, 1), encoding="utf-8")
+    print(f"[OK] 融合版已隐藏魔物遗迹新 {cs}")
 
 
 def _hide_baptism_for_fusion(folder: Path) -> None:
@@ -1004,6 +1078,7 @@ def verify_pack(folder: Path, zip_path: Path, app_name: str = APP_NAME) -> None:
     py_size = (folder / "_internal" / py_dll).stat().st_size
     _assert_single_to_aoe_pack(folder, app_name)
     _assert_baptism_pack(folder, app_name)
+    _assert_relic_new_pack(folder, app_name)
     print(
         f"[VERIFY] 目录与 ZIP 均含 {py_dll}（{py_size:,} 字节）"
         "、引擎、ref_stubs 与外置 DLL 源码，可独立打补丁"
