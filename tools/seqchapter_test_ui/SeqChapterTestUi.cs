@@ -377,7 +377,7 @@ public static partial class SeqChapterTestUi
     private static int _crystalStorePut;
     private static int _crystalStoreSkip;
 
-    // ----- 百人道场脚本（脚本页）：打开挑战，等 1 秒，打开百人面板，再发进入协议。战败退出后同样重开，不再进楼找 NPC -----
+    // ----- 百人道场脚本（脚本页）：打开挑战，等 1 秒，打开百人面板，再发进入协议。战败停止（传递挑战要结果）；胜利则战后观察 3 秒再判 -----
     /// <summary>false=不进傻瓜包入口（逻辑保留）；要发百人时改 true 再 publish / dll-only。</summary>
     private const bool EnableDojoRunScript = true;
     private const int DojoRunIdle = 0;
@@ -424,6 +424,8 @@ public static partial class SeqChapterTestUi
     /// <summary>到百人道场 NPC 站位后，停这么久再点对话。</summary>
     private const long DojoNpcPauseMs = 3000;
     private const long DojoAfterBattleMs = 5000;
+    /// <summary>出战后若未立刻见 forceQuit，先观察这么久再判胜负（对齐噩梦 HellGap）。</summary>
+    private const long DojoRunBattleSettleMs = 3000;
     private const long DojoNavRetryMs = 2500;
     private const long DojoLookRetryMs = 1500;
     private const long DojoEnterRetryMs = 2000;
@@ -461,6 +463,8 @@ public static partial class SeqChapterTestUi
     private static bool _dojoRunExitThenStop;
     /// <summary>刚出战，地图尚未落到 9201/1154，先确认再定胜负。</summary>
     private static bool _dojoRunAwaitPostBattleMap;
+    /// <summary>出战后观察截止时刻；&gt;0 表示还在 3 秒胜负观察里。</summary>
+    private static long _dojoRunBattleSettleUntilMs;
     private static int _dojoRunFloorClear;
     private static int _dojoRunLayer;
     /// <summary>本场开战时的层数。战后用来判断层数有没有往前。</summary>
@@ -999,6 +1003,11 @@ public static partial class SeqChapterTestUi
     /// 没有 seqchapter_single_to_aoe.flag 时默认关，需要手动打开。关掉时不改单体包。
     /// </summary>
     private const bool EnableSingleToAoeFeature = true;
+    /// <summary>
+    /// 本机和自用版：AI百人在层尾 6/7/8/9/0 强制宠 连击·EX→乾坤→普攻。
+    /// 融合版、高阶版打包时改为 false。
+    /// </summary>
+    private const bool EnableDojoComboExPetFeature = true;
     /// <summary>战斗页：白名单单体改 SIDE。默认看 seqchapter_single_to_aoe.flag；大乱斗/PVP 强制关。</summary>
     private static bool _singleToAoeEnabled = false;
     /// <summary>本场 PVP 已 Tip 过强制关闭，避免刷屏。</summary>
@@ -2232,15 +2241,9 @@ public static partial class SeqChapterTestUi
     private static readonly List<SuperAiPlannedCmd> _superAiPlannedCmds = new List<SuperAiPlannedCmd>();
     private const int SuperAiPetAttackSkillId = 73;
     private const int SuperAiBattleItemMinType = 23;
-    /// <summary>高压战斗吃瓶阈值；普通 Boss / 低压 45%。</summary>
-    private const float SuperAiPotionHpHighPressure = 0.60f;
-    private const float SuperAiPotionHpLowPressure = 0.45f;
-    /// <summary>百人 86 层及以上。</summary>
-    private const float SuperAiPotionHpDojoSuper = 0.75f;
-    /// <summary>魔域幻境：咒术师在有祈祷时的丢瓶线。</summary>
-    private const float SuperAiPotionHpIllusion = 0.70f;
-    private const int DojoPotionHighLayer = 70;
-    private const int DojoPotionSuperLayer = 86;
+    /// <summary>仅高压可丢瓶：人70%/宠50%（普通百人100，噩梦89/90/97–100）。</summary>
+    private const float SuperAiPotionHpHighPlayer = 0.70f;
+    private const float SuperAiPotionHpHighPet = 0.50f;
     private const int SuperAiPotionLowMpPriority = 100;
     private const int SuperAiJobPriest = 60;
     private const int SuperAiJobSorcerer = 80;
@@ -2424,6 +2427,8 @@ public static partial class SeqChapterTestUi
     private const int SuperAiSkillIdTremble = 6;
     /// <summary>乾坤一掷（宠强制；任意等级，Use=false 则跳过）。</summary>
     private const int SuperAiSkillIdQiankun = 3;
+    /// <summary>宠技精确名（skill_tbcommtechconfig / 技能书「连击·EX」）。</summary>
+    private const string SuperAiPetComboExExactName = "连击·EX";
     /// <summary>宠乾坤替代：精准匹配这 4 个名字（不含强力/超强）。</summary>
     private static readonly string[] SuperAiPetBasicMagicExactNames =
     {
@@ -14727,7 +14732,7 @@ public static partial class SeqChapterTestUi
                 : (_superAiPrepActive ? ("备战中: " + _superAiPrepNote + "\n") : "备战:未跑（空包取银需先备战）\n");
             return "AI战斗：关闭\n"
                    + prep
-                   + "仅「常规」可开。血瓶：普通45% / 高压60% / 百人70–85层60%、86层起75%。\n"
+                   + "仅「常规」可开。血瓶：仅普通100与噩梦89/90/97–100（人70%/宠50%）；其余层与非百人不丢瓶。\n"
                    + "攻击类仍由 VIP 选技能，目标改到集火；治疗/气绝回复走 VIP 自己的目标。\n"
                    + "AI百人、AI魔物、AI魔域可与 AI战斗同时开。AI魔域先不改集火。魔物遗迹不丢血瓶。";
         }
@@ -16971,6 +16976,14 @@ public static partial class SeqChapterTestUi
                         }
 
                         if (forceStr == null
+                            && TryBuildSuperAiDojoComboExPetCmd(
+                                player, out builtStr, out builtLabel))
+                        {
+                            forceStr = builtStr;
+                            forceLabel = builtLabel;
+                        }
+
+                        if (forceStr == null
                             && IsSuperAiQiankunPetMode()
                             && TryBuildSuperAiQiankunPetCmd(
                                 player, out builtStr, out builtLabel))
@@ -16992,18 +17005,20 @@ public static partial class SeqChapterTestUi
 
                             WriteLog("SuperAI HOOK pet FAIL " + forceStr);
                         }
-                        else if (IsSuperAiQiankunPetMode())
+                        else if (IsSuperAiQiankunPetMode() || IsSuperAiDojoComboExPetLayer())
                         {
-                            WriteLog("SuperAI pet qiankun empty "
+                            WriteLog("SuperAI pet force empty "
                                      + (player.Name ?? "?") + " pet=" + (pet.Name ?? "?")
-                                     + "#" + pet.Idx);
+                                     + "#" + pet.Idx
+                                     + " dojoComboEx=" + IsSuperAiDojoComboExPetLayer());
                         }
                     }
-                    else if (IsSuperAiQiankunPetMode())
+                    else if (IsSuperAiQiankunPetMode() || IsSuperAiDojoComboExPetLayer())
                     {
-                        WriteLog("SuperAI pet qiankun skip hasPlayer=" + hasPlayer
+                        WriteLog("SuperAI pet force skip hasPlayer=" + hasPlayer
                                  + " hasPet=" + hasPet
-                                 + " petUnable=" + (hasPet && pet.Unable));
+                                 + " petUnable=" + (hasPet && pet.Unable)
+                                 + " dojoComboEx=" + IsSuperAiDojoComboExPetLayer());
                     }
                 }
             }
@@ -18228,6 +18243,11 @@ public static partial class SeqChapterTestUi
             }
             else if ((ferniPhase == SuperAiFerniPhase.Focus || ferniPhase == SuperAiFerniPhase.Cleanup)
                      && TryBuildSuperAiFerniPhaseAttackCmd(player, true, ferniPhase, out petForce, out petLabel))
+            {
+                AddSuperAiPlannedCmd(petActor, petForce, "强制·" + petLabel, true);
+                pet.Suggest = petForce;
+            }
+            else if (TryBuildSuperAiDojoComboExPetCmd(player, out petForce, out petLabel))
             {
                 AddSuperAiPlannedCmd(petActor, petForce, "强制·" + petLabel, true);
                 pet.Suggest = petForce;
@@ -19468,15 +19488,22 @@ public static partial class SeqChapterTestUi
         var lines = new Dictionary<int, List<string>>();
         foreach (var kv in _superAiPotionAssignByGiver)
         {
+            SuperAiUnitSnap giver;
+            var heal = TryFindSuperAiUnitByIdx(kv.Key, out giver)
+                       && SuperAiSorcererCanHealInsteadOfPotion(giver);
             if (kv.Key == kv.Value)
             {
-                AddSuperAiActionLine(lines, kv.Key, "<color=#FF9A2E>丢血瓶</color>");
-                AddSuperAiActionLine(lines, kv.Key, "<color=#58EA29>吃血瓶</color>");
+                AddSuperAiActionLine(lines, kv.Key,
+                    heal ? "<color=#FF9A2E>补血</color>" : "<color=#FF9A2E>丢血瓶</color>");
+                AddSuperAiActionLine(lines, kv.Key,
+                    heal ? "<color=#58EA29>被补血</color>" : "<color=#58EA29>吃血瓶</color>");
             }
             else
             {
-                AddSuperAiActionLine(lines, kv.Key, "<color=#FF9A2E>丢血瓶</color>");
-                AddSuperAiActionLine(lines, kv.Value, "<color=#58EA29>吃血瓶</color>");
+                AddSuperAiActionLine(lines, kv.Key,
+                    heal ? "<color=#FF9A2E>补血</color>" : "<color=#FF9A2E>丢血瓶</color>");
+                AddSuperAiActionLine(lines, kv.Value,
+                    heal ? "<color=#58EA29>被补血</color>" : "<color=#58EA29>吃血瓶</color>");
             }
         }
 
@@ -19955,6 +19982,86 @@ public static partial class SeqChapterTestUi
         return _superAiSpecialRuleId == SuperAiSpecialIdGoldSilver
                || _superAiSpecialRuleId == SuperAiSpecialIdRepChallenge
                || _superAiSpecialRuleId == SuperAiSpecialIdBullGhost;
+    }
+
+    /// <summary>本机/自用：AI百人且层尾为 6/7/8/9/0（含 10/20…/100）。</summary>
+    private static bool IsSuperAiDojoComboExPetLayer()
+    {
+        if (!EnableDojoComboExPetFeature || !_superAiDojoMode)
+        {
+            return false;
+        }
+
+        int layer;
+        if (!TryGetAiDojoLayer(out layer) || layer <= 0)
+        {
+            return false;
+        }
+
+        var d = layer % 10;
+        return d == 0 || d >= 6;
+    }
+
+    /// <summary>
+    /// 百人尾数 6–0：宠 连击·EX → 任意乾坤 → 普攻（目标跟当前锚点，类似金银角宠但中间不用四系魔）。
+    /// </summary>
+    private static bool TryBuildSuperAiDojoComboExPetCmd(
+        SuperAiUnitSnap player, out string str, out string label)
+    {
+        str = "";
+        label = "";
+        if (!IsSuperAiDojoComboExPetLayer()
+            || player.Unable
+            || string.IsNullOrEmpty(player.Uid))
+        {
+            return false;
+        }
+
+        int enemyIdx;
+        string enemyName;
+        string enemyRole;
+        if (!TryFindSuperAiPriorityEnemy(out enemyIdx, out enemyName, out enemyRole))
+        {
+            return false;
+        }
+
+        SuperAiUnitSnap selfPlayer;
+        SuperAiUnitSnap selfPet;
+        bool hasPlayer;
+        bool hasPet;
+        TryGetSuperAiSelfUnits(out selfPlayer, out hasPlayer, out selfPet, out hasPet);
+        var petMp = hasPet ? selfPet.Mp : int.MaxValue;
+
+        int comboSlot;
+        if (TryGetSuperAiPetSkillSlotByExactName(
+                player.Uid, SuperAiPetComboExExactName, petMp, out comboSlot)
+            && comboSlot >= 0)
+        {
+            str = "W|" + SuperAiHex(comboSlot) + "|" + SuperAiHex(enemyIdx);
+            label = SuperAiPetComboExExactName + "→[" + enemyRole + "] "
+                    + enemyName + "#" + enemyIdx;
+            return true;
+        }
+
+        int qiankunSlot;
+        if (TryGetSuperAiPetSkillSlot(player.Uid, SuperAiSkillIdQiankun, out qiankunSlot)
+            && qiankunSlot >= 0)
+        {
+            str = "W|" + SuperAiHex(qiankunSlot) + "|" + SuperAiHex(enemyIdx);
+            label = "乾坤一掷→[" + enemyRole + "] " + enemyName + "#" + enemyIdx;
+            return true;
+        }
+
+        int atkSlot;
+        if (!TryGetSuperAiPetSkillSlot(player.Uid, SuperAiPetAttackSkillId, out atkSlot)
+            || atkSlot < 0)
+        {
+            atkSlot = 0;
+        }
+
+        str = "W|" + SuperAiHex(atkSlot) + "|" + SuperAiHex(enemyIdx);
+        label = "宠普攻→[" + enemyRole + "] " + enemyName + "#" + enemyIdx;
+        return true;
     }
 
     /// <summary>牛鬼传教：能放补血魔法就一直补，优先于攻无和血瓶。金银角传教走智能战斗，不进这里。</summary>
@@ -22632,6 +22739,7 @@ public static partial class SeqChapterTestUi
         {
             // 自己不是本回合规划的丢药者
             if (ScanSuperAiHpPotions(player.Uid).Count == 0
+                && !SuperAiSorcererCanHealInsteadOfPotion(player)
                 && _superAiPrepReady && SuperAiPrepBankHasAny(player.Uid)
                 && SuperAiAnyAllyNeedsPotion())
             {
@@ -22645,6 +22753,12 @@ public static partial class SeqChapterTestUi
         if (!TryFindSuperAiUnitByIdx(targetIdx, out target))
         {
             return false;
+        }
+
+        // 非高压：咒术蓝>50% 用最高级补血魔法代替丢瓶
+        if (TryBuildSuperAiSorcererHealInsteadOfPotion(player, targetIdx, out str, out label))
+        {
+            return true;
         }
 
         var pots = ScanSuperAiHpPotions(player.Uid);
@@ -22742,6 +22856,7 @@ public static partial class SeqChapterTestUi
         if (_superAiRelicMode && !_superAiDojoMode)
         {
             _superAiPotionPlanNote = "血瓶：魔物遗迹不丢";
+            WriteLog("SuperAI potion plan " + _superAiPotionPlanNote);
             return;
         }
 
@@ -22751,9 +22866,25 @@ public static partial class SeqChapterTestUi
             return;
         }
 
+        // 仅普通百人100、噩梦89/90/97–100 丢瓶；其它层与非百人一律不丢
+        if (!IsSuperAiHighPotionPressureNow())
+        {
+            _superAiPotionPlanNote = "血瓶：仅普通100/噩梦高压可用";
+            WriteLog("SuperAI potion plan " + _superAiPotionPlanNote
+                     + " dojo=" + _superAiDojoMode);
+            return;
+        }
+
         EnsureSuperAiDojoRevivePlan();
         var rcvCount = CountSuperAiAllyRcvUp();
-        var hasPrayer = SuperAiBattleHasPrayerField();
+        int prayRaw;
+        var hasPrayer = TryReadSuperAiFieldPray(out prayRaw) && (prayRaw & (1 | 2 | 4 | 8)) != 0;
+        WriteLog("SuperAI potion plan begin battle=" + battle + " turn=" + turn
+                 + " pray=" + (hasPrayer ? "有" : "无") + " raw=" + prayRaw
+                 + " rcv=" + rcvCount
+                 + " dojo=" + _superAiDojoMode + " relic=" + _superAiRelicMode
+                 + " illusion=" + _superAiIllusionMode
+                 + " " + FormatSuperAiPotionLineLabel());
 
         var givers = new List<SuperAiUnitSnap>();
         var needers = new List<SuperAiUnitSnap>();
@@ -22770,17 +22901,37 @@ public static partial class SeqChapterTestUi
                 needers.Add(u);
             }
 
-            if (u.IsPlayer && GetSuperAiPotionGiverTier(u, rcvCount, hasPrayer) < int.MaxValue
-                && !_superAiDojoReviveByGiver.ContainsKey(u.Idx))
+            if (!u.IsPlayer)
+            {
+                continue;
+            }
+
+            string why;
+            var tier = GetSuperAiPotionGiverTier(u, rcvCount, hasPrayer, out why);
+            var potNote = FormatSuperAiHpPotionScan(u.Uid);
+            WriteLog("SuperAI potion chk #" + u.Idx + " " + (u.Name ?? "")
+                     + " job=" + (u.JobName ?? "") + " anc=" + (u.JobAncestry ?? "")
+                     + " ancId=" + u.JobAncestryId
+                     + " mp=" + u.Mp + " unable=" + u.Unable
+                     + " " + potNote
+                     + " tier=" + (tier == int.MaxValue ? "无" : tier.ToString())
+                     + (string.IsNullOrEmpty(why) ? "" : " 因=" + why));
+            if (tier < int.MaxValue && !_superAiDojoReviveByGiver.ContainsKey(u.Idx))
             {
                 givers.Add(u);
+            }
+            else if (tier < int.MaxValue && _superAiDojoReviveByGiver.ContainsKey(u.Idx))
+            {
+                WriteLog("SuperAI potion skip #" + u.Idx + " 本回合已排气绝回复");
             }
         }
 
         if (givers.Count == 0 || needers.Count == 0)
         {
             _superAiPotionPlanNote = "血瓶规划：可丢=" + givers.Count + " 需瓶=" + needers.Count
-                                     + " 线" + (int)(GetSuperAiPotionHpThreshold() * 100) + "%";
+                                     + " " + FormatSuperAiPotionLineLabel()
+                                     + " 祈祷=" + (hasPrayer ? "有" : "无") + " raw=" + prayRaw;
+            WriteLog("SuperAI potion plan empty " + _superAiPotionPlanNote);
             return;
         }
 
@@ -22825,7 +22976,7 @@ public static partial class SeqChapterTestUi
         }
 
         _superAiPotionPlanNote = "血瓶规划：可丢" + givers.Count + " 需" + needers.Count
-                                 + " 线" + (int)(GetSuperAiPotionHpThreshold() * 100) + "%"
+                                 + " " + FormatSuperAiPotionLineLabel()
                                  + " 按血量%从低到高"
                                  + " 配对" + _superAiPotionAssignByGiver.Count
                                  + (pairs.Length > 0 ? "｜" + pairs : "");
@@ -22843,9 +22994,11 @@ public static partial class SeqChapterTestUi
         if (!TryReadSuperAiFieldPray(out prayRaw) || (prayRaw & (1 | 2 | 4 | 8)) == 0)
         {
             _superAiPotionPlanNote = "血瓶：魔域无祈祷 raw=" + prayRaw + "，咒术走VIP";
+            WriteLog("SuperAI illusion potion " + _superAiPotionPlanNote);
             return;
         }
 
+        WriteLog("SuperAI illusion potion begin prayRaw=" + prayRaw);
         var givers = new List<SuperAiUnitSnap>();
         var needers = new List<SuperAiUnitSnap>();
         for (var i = 0; i < _superAiUnits.Count; i++)
@@ -22857,33 +23010,53 @@ public static partial class SeqChapterTestUi
             }
 
             if (u.Hp > 0 && u.MaxHp > 0 && (u.Bc & 2L) == 0 && !u.AiForceTakeover
-                && SuperAiHpRatio(u) < SuperAiPotionHpIllusion)
+                && SuperAiHpRatio(u) < GetSuperAiPotionHpThreshold(u))
             {
                 needers.Add(u);
             }
 
-            if (!u.IsPlayer || !IsSuperAiSorcererJob(u))
+            if (!u.IsPlayer)
             {
+                continue;
+            }
+
+            var sorcerer = IsSuperAiSorcererJob(u);
+            var potNote = FormatSuperAiHpPotionScan(u.Uid);
+            if (!sorcerer)
+            {
+                WriteLog("SuperAI illusion chk #" + u.Idx + " " + (u.Name ?? "")
+                         + " 非咒术 job=" + (u.JobName ?? "") + " " + potNote);
                 continue;
             }
 
             if (u.Unable || u.Hp <= 0 || (u.Bc & 2L) != 0 || u.AiForceTakeover)
             {
+                WriteLog("SuperAI illusion chk #" + u.Idx + " " + (u.Name ?? "")
+                         + " 咒术不可动 unable=" + u.Unable + " hp=" + u.Hp
+                         + " " + potNote);
                 continue;
             }
 
-            if (string.IsNullOrEmpty(u.Uid) || ScanSuperAiHpPotions(u.Uid).Count == 0)
+            if (string.IsNullOrEmpty(u.Uid)
+                || (ScanSuperAiHpPotions(u.Uid).Count == 0
+                    && !SuperAiSorcererCanHealInsteadOfPotion(u)))
             {
+                WriteLog("SuperAI illusion chk #" + u.Idx + " " + (u.Name ?? "")
+                         + " 咒术无血瓶且不能补血 " + potNote);
                 continue;
             }
 
+            WriteLog("SuperAI illusion chk #" + u.Idx + " " + (u.Name ?? "")
+                     + " 咒术可丢/可补 " + potNote
+                     + (SuperAiSorcererCanHealInsteadOfPotion(u) ? " 补血代瓶" : ""));
             givers.Add(u);
         }
 
         if (givers.Count == 0 || needers.Count == 0)
         {
             _superAiPotionPlanNote = "血瓶：魔域有祈祷 咒术可丢=" + givers.Count
-                                     + " 需瓶=" + needers.Count + " 线70%";
+                                     + " 需瓶=" + needers.Count + " " + FormatSuperAiPotionLineLabel();
+            WriteLog("SuperAI illusion potion empty " + _superAiPotionPlanNote);
             return;
         }
 
@@ -22922,30 +23095,172 @@ public static partial class SeqChapterTestUi
         }
 
         _superAiPotionPlanNote = "血瓶：魔域咒术优先 可丢" + givers.Count
-                                 + " 需" + needers.Count + " 线70%"
+                                 + " 需" + needers.Count + " " + FormatSuperAiPotionLineLabel()
                                  + " 配对" + _superAiPotionAssignByGiver.Count
                                  + (pairs.Length > 0 ? "｜" + pairs : "");
         WriteLog("SuperAI illusion potion " + _superAiPotionPlanNote);
     }
 
-    /// <summary>普通 45%；高压/百人70–85层 60%；百人86层起 75%。菲尔尼仍走高压 60%。</summary>
-    private static float GetSuperAiPotionHpThreshold()
+    /// <summary>需瓶血线：仅高压层（普通100 / 噩梦89/90/97–100）人70%/宠50%；其它场合不丢瓶。</summary>
+    private static float GetSuperAiPotionHpThreshold(SuperAiUnitSnap u)
     {
-        int dojoLayer;
-        if (TryGetAiDojoLayer(out dojoLayer))
-        {
-            if (dojoLayer >= DojoPotionSuperLayer)
-            {
-                return SuperAiPotionHpDojoSuper;
-            }
+        float playerLine;
+        float petLine;
+        string tag;
+        ResolveSuperAiPotionHpLines(out playerLine, out petLine, out tag);
+        return u.IsPlayer ? playerLine : petLine;
+    }
 
-            if (dojoLayer >= DojoPotionHighLayer)
-            {
-                return SuperAiPotionHpHighPressure;
-            }
+    /// <summary>噩梦高压丢瓶层：89、90、97–100。</summary>
+    private static bool IsSuperAiDojoHellHighPotionLayer(int layer)
+    {
+        return layer == 89 || layer == 90 || (layer >= 97 && layer <= 100);
+    }
+
+    /// <summary>仅此时允许丢瓶：普通百人100，或噩梦89/90/97–100。</summary>
+    private static bool IsSuperAiHighPotionPressureNow()
+    {
+        if (!_superAiDojoMode)
+        {
+            return false;
         }
 
-        return _superAiIsHighPressure ? SuperAiPotionHpHighPressure : SuperAiPotionHpLowPressure;
+        int floor;
+        string floorName;
+        int mapResId;
+        if (!TryGetCurrentMapInfo(out floor, out floorName, out mapResId)
+            || floor != DojoBattleFloor)
+        {
+            return false;
+        }
+
+        int layer;
+        if (!TryGetAiDojoLayer(out layer) || layer <= 0)
+        {
+            return false;
+        }
+
+        if (IsNightmareDojoName(floorName))
+        {
+            return IsSuperAiDojoHellHighPotionLayer(layer);
+        }
+
+        return layer == 100;
+    }
+
+    private static int ResolveSuperAiPlayerMaxMp(SuperAiUnitSnap player)
+    {
+        if (player.MaxMp > 0)
+        {
+            return player.MaxMp;
+        }
+
+        try
+        {
+            if (!string.IsNullOrEmpty(player.Uid))
+            {
+                var p = GetPlayer(player.Uid);
+                if (p != null)
+                {
+                    var maxMp = Convert.ToInt32(GetMember(p, "maxMp") ?? GetMember(p, "MaxMp") ?? 0);
+                    if (maxMp > 0)
+                    {
+                        return maxMp;
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // ignore
+        }
+
+        return player.MaxMp;
+    }
+
+    /// <summary>旧：非高压咒术代补。现仅高压可丢瓶，非高压整段血瓶关闭，代补不再启用。</summary>
+    private static bool SuperAiSorcererCanHealInsteadOfPotion(SuperAiUnitSnap player)
+    {
+        return false;
+    }
+
+    /// <summary>非高压咒术：用最高级补血魔法打规划目标，代替 I| 丢瓶。</summary>
+    private static bool TryBuildSuperAiSorcererHealInsteadOfPotion(
+        SuperAiUnitSnap player, int targetIdx, out string str, out string label)
+    {
+        str = "";
+        label = "";
+        if (!SuperAiSorcererCanHealInsteadOfPotion(player))
+        {
+            return false;
+        }
+
+        int skillIndex;
+        int techIndex;
+        int level;
+        int targetFlags;
+        string skillName;
+        var mp = ResolveSuperAiPlayerMp(player);
+        if (!TryResolveSuperAiPlayerSkillByIdOrName(
+                player.Uid, mp, SuperAiSkillIdPriestHeal, null,
+                out skillIndex, out techIndex, out level, out skillName, out targetFlags))
+        {
+            return false;
+        }
+
+        if (string.IsNullOrEmpty(skillName))
+        {
+            skillName = "补血魔法";
+        }
+
+        SuperAiUnitSnap target;
+        var anchorName = "?";
+        if (TryFindSuperAiUnitByIdx(targetIdx, out target))
+        {
+            anchorName = target.Name ?? "?";
+        }
+
+        var sendTarget = ToSuperAiBattleCmdTarget(targetFlags, targetIdx);
+        str = "S|" + SuperAiHex(skillIndex) + "|" + SuperAiHex(techIndex) + "|"
+              + SuperAiHex(sendTarget);
+        label = skillName + "L" + level + "→"
+                + FormatSuperAiCmdTargetLabel(targetFlags, sendTarget, anchorName, targetIdx);
+        WriteLog("SuperAI sorcerer heal代瓶 " + label + " mp=" + mp
+                 + "/" + ResolveSuperAiPlayerMaxMp(player)
+                 + " #" + player.Idx + "→#" + targetIdx);
+        return true;
+    }
+
+    private static void ResolveSuperAiPotionHpLines(
+        out float playerLine, out float petLine, out string tag)
+    {
+        playerLine = SuperAiPotionHpHighPlayer;
+        petLine = SuperAiPotionHpHighPet;
+        tag = "禁瓶";
+
+        if (!IsSuperAiHighPotionPressureNow())
+        {
+            return;
+        }
+
+        int layer;
+        TryGetAiDojoLayer(out layer);
+        int floor;
+        string floorName;
+        int mapResId;
+        TryGetCurrentMapInfo(out floor, out floorName, out mapResId);
+        tag = IsNightmareDojoName(floorName)
+            ? ("噩梦高压第" + layer)
+            : ("普通百人第" + layer);
+    }
+
+    private static string FormatSuperAiPotionLineLabel()
+    {
+        float playerLine;
+        float petLine;
+        string tag;
+        ResolveSuperAiPotionHpLines(out playerLine, out petLine, out tag);
+        return "线" + tag + "人" + (int)(playerLine * 100) + "%宠" + (int)(petLine * 100) + "%";
     }
 
     /// <summary>属性血量和头顶血条不一致时，用更低的那个百分比。</summary>
@@ -23099,6 +23414,11 @@ public static partial class SeqChapterTestUi
 
     private static bool SuperAiNeedsPotion(SuperAiUnitSnap u)
     {
+        if (!IsSuperAiHighPotionPressureNow())
+        {
+            return false;
+        }
+
         if (!u.Mine || u.MaxHp <= 0 || u.Hp <= 0)
         {
             return false;
@@ -23115,7 +23435,7 @@ public static partial class SeqChapterTestUi
             return false;
         }
 
-        return SuperAiHpRatio(u) < GetSuperAiPotionHpThreshold();
+        return SuperAiHpRatio(u) < GetSuperAiPotionHpThreshold(u);
     }
 
     private static bool TryPickSuperAiPotionTarget(out SuperAiUnitSnap target)
@@ -23231,28 +23551,47 @@ public static partial class SeqChapterTestUi
     /// </summary>
     private static int GetSuperAiPotionGiverTier(SuperAiUnitSnap u, int rcvCount, bool hasPrayer)
     {
+        string why;
+        return GetSuperAiPotionGiverTier(u, rcvCount, hasPrayer, out why);
+    }
+
+    private static int GetSuperAiPotionGiverTier(
+        SuperAiUnitSnap u, int rcvCount, bool hasPrayer, out string why)
+    {
+        why = "";
         if (!u.Mine || !u.IsPlayer)
         {
+            why = "非我方人物";
             return int.MaxValue;
         }
 
         if (u.Unable || u.Hp <= 0 || (u.Bc & 2L) != 0 || u.AiForceTakeover)
         {
+            why = u.Unable ? "无法行动" : (u.Hp <= 0 ? "已倒" : "强制接管/死亡标");
             return int.MaxValue;
         }
 
-        if (string.IsNullOrEmpty(u.Uid) || ScanSuperAiHpPotions(u.Uid).Count == 0)
+        if (string.IsNullOrEmpty(u.Uid))
         {
+            why = "无uid";
             return int.MaxValue;
         }
 
+        var potCount = ScanSuperAiHpPotions(u.Uid).Count;
         var priest = IsSuperAiPriestJob(u);
         var wizard = IsSuperAiWizardJob(u);
         var sorcerer = IsSuperAiSorcererJob(u);
+        var sorcererHeal = sorcerer && SuperAiSorcererCanHealInsteadOfPotion(u);
+        if (potCount == 0 && !sorcererHeal)
+        {
+            why = "背包无生命力回复药";
+            return int.MaxValue;
+        }
 
         // AI百人：传教不丢血瓶（交给补血/自动），避免污染 A 瓶分工
         if (priest && _superAiDojoMode)
         {
+            why = "百人传教不丢瓶";
             return int.MaxValue;
         }
 
@@ -23260,6 +23599,9 @@ public static partial class SeqChapterTestUi
         {
             if (u.Mp < SuperAiPotionLowMpPriority)
             {
+                why = (sorcerer ? "咒术" : (wizard ? "巫师" : "传教")) + "蓝<"
+                      + SuperAiPotionLowMpPriority + "优先丢瓶 pot=" + potCount
+                      + (sorcererHeal ? " 可补血代瓶" : "");
                 return 0;
             }
         }
@@ -23268,10 +23610,12 @@ public static partial class SeqChapterTestUi
         {
             if (rcvCount >= SuperAiWizardRcvPreferCount)
             {
+                why = "巫师恢够 pot=" + potCount;
                 return 1;
             }
 
             // 恢不足：应丢恢复，不参与丢瓶
+            why = "巫师恢不足 rcv=" + rcvCount + "<" + SuperAiWizardRcvPreferCount;
             return int.MaxValue;
         }
 
@@ -23279,31 +23623,71 @@ public static partial class SeqChapterTestUi
         {
             if (hasPrayer)
             {
+                why = sorcererHeal
+                    ? ("咒术有祈祷补血代瓶 pot=" + potCount)
+                    : ("咒术有祈祷可丢 pot=" + potCount);
                 return 2;
             }
 
             // 无祈祷：应丢祈祷，不参与丢瓶
+            why = "咒术无祈祷应先补祈祷 pot=" + potCount;
             return int.MaxValue;
         }
 
         if (!priest && !wizard && !sorcerer)
         {
+            why = "非传巫咒 pot=" + potCount;
             return 3;
         }
 
         // 传教蓝≥100
         if (priest && u.Mp > SuperAiPotionLowMpPriority)
         {
+            why = "传教蓝>100 pot=" + potCount;
             return 4;
         }
 
         // 传教蓝==100：归入低蓝档之外，按传教低优先
         if (priest)
         {
+            why = "传教蓝=" + u.Mp + " pot=" + potCount;
             return 4;
         }
 
+        why = "未匹配职业";
         return int.MaxValue;
+    }
+
+    /// <summary>扫背包生命力回复药，供日志：有没有走到扫药、扫到几瓶。</summary>
+    private static string FormatSuperAiHpPotionScan(string uid)
+    {
+        if (string.IsNullOrEmpty(uid))
+        {
+            return "药=无uid";
+        }
+
+        var pots = ScanSuperAiHpPotions(uid);
+        if (pots.Count == 0)
+        {
+            return "药=0";
+        }
+
+        var sb = new StringBuilder();
+        sb.Append("药=").Append(pots.Count);
+        var n = Math.Min(3, pots.Count);
+        for (var i = 0; i < n; i++)
+        {
+            sb.Append(i == 0 ? "[" : ",").Append(pots[i].ItemId)
+              .Append("x").Append(pots[i].Count).Append("@").Append(pots[i].BagIndex);
+        }
+
+        if (pots.Count > n)
+        {
+            sb.Append("…");
+        }
+
+        sb.Append("]");
+        return sb.ToString();
     }
 
     private static bool IsSuperAiBestPotionGiver(
@@ -23459,6 +23843,10 @@ public static partial class SeqChapterTestUi
 
     // 旧 AssignSuperAiPotionSuggestions / ApplyPotionSuggest 已由 TryBuildSuperAiPotionCmd 通用优先级取代。
 
+    /// <summary>
+    /// 判断有没有血瓶：扫 uid 背包 8–67 格，认生命力回复药道具号 15611–15615（或 Type≥23 的同系药）。
+    /// 规划日志用 FormatSuperAiHpPotionScan；这里不每格打日志，避免刷屏。
+    /// </summary>
     private static List<SuperAiPotion> ScanSuperAiHpPotions(string uid)
     {
         var list = new List<SuperAiPotion>();
@@ -23475,6 +23863,7 @@ public static partial class SeqChapterTestUi
             var items = getItems?.Invoke(null, new object[] { uid }) as IList;
             if (items == null)
             {
+                WriteLog("ScanSuperAiHpPotions 无背包列表 uid尾" + TailUid(uid));
                 return list;
             }
 
@@ -27456,7 +27845,7 @@ public static partial class SeqChapterTestUi
         if (!_dojoRunActive)
         {
             return "百人道场: 未启动 目标层" + GetDojoTargetLayer()
-                   + "\n直接打开挑战·百人；切常规并开AI百人；进9201已达或超过目标则退出道场并停；同一层没推进记失败，满2次算打完并退出；战败退出治疗后再开；层数>70每场打完退出治疗（战后层数未加、人已出道场也继续，层数稳定后再记失败）；层数≤70且目标层≥31时战后低于50%退出治疗，治完再查出战宠";
+                   + "\n直接打开挑战·百人；切常规并开AI百人；进9201已达或超过目标则退出道场并停；同一层没推进记失败，满2次算打完并退出；战败停止（传递挑战要结果）；出战后观察3秒再判胜负；层数>70每场打完退出治疗（战后层数未加、人已出道场也继续，层数稳定后再记失败）；层数≤70且目标层≥31时战后低于50%退出治疗，治完再查出战宠";
         }
 
         var layerPart = _dojoRunLayer > 0 ? ("第" + _dojoRunLayer + "道场") : "层?";
@@ -27483,7 +27872,8 @@ public static partial class SeqChapterTestUi
             case DojoRunTalk: return "对话道场NPC";
             case DojoRunWaitBattle: return "等进战";
             case DojoRunInBattle: return "战斗中";
-            case DojoRunAfterBattle: return "战后等5秒";
+            case DojoRunAfterBattle:
+                return _dojoRunBattleSettleUntilMs > 0 ? "战后观察3秒" : "战后等5秒";
             case DojoRunExit: return "退出道场";
             case DojoRunWaitExit: return "等退到1154";
             case DojoRunWaitFloraHeal: return "法兰治疗";
@@ -27630,6 +28020,7 @@ public static partial class SeqChapterTestUi
         _dojoRunExpectExitReenter = false;
         _dojoRunExitThenStop = false;
         _dojoRunAwaitPostBattleMap = false;
+        _dojoRunBattleSettleUntilMs = 0;
         _dojoRunDelayUntilMs = 0;
         _dojoRunLastNavMs = 0;
         _dojoRunLastLookMs = 0;
@@ -27685,6 +28076,7 @@ public static partial class SeqChapterTestUi
         _dojoRunExpectExitReenter = false;
         _dojoRunExitThenStop = false;
         _dojoRunAwaitPostBattleMap = false;
+        _dojoRunBattleSettleUntilMs = 0;
         _dojoRunStallPending = false;
         _dojoRunStallSettleUntilMs = 0;
         _dojoRunRelayOwned = false;
@@ -27974,9 +28366,9 @@ public static partial class SeqChapterTestUi
     }
 
     /// <summary>
-    /// 战败一次：退出百人界面，法兰治疗，再打开挑战重新打。失败次数清掉，目标层不变。
+    /// 战败：停止百人脚本并写控制结果（含「战败」），供传递挑战收结果。不再治疗重开。
     /// </summary>
-    private static void DojoRunBeginDefeatRecover(string note)
+    private static void DojoRunStopOnDefeat(string note)
     {
         _dojoRunStallPending = false;
         _dojoRunStallSettleUntilMs = 0;
@@ -27985,23 +28377,20 @@ public static partial class SeqChapterTestUi
         _dojoRunBattleLayer = 0;
         _dojoRunSawForceQuit = false;
         _dojoRunAwaitPostBattleMap = false;
-        Tip("百人战败，退出后治疗再重新挑战");
-        WriteLog("dojo-run defeat recover " + (note ?? ""));
-        int floor;
-        string floorName;
-        int mapResId;
-        TryGetCurrentMapInfo(out floor, out floorName, out mapResId);
-        if (IsInsideDojoMap(floor, floorName))
+        _dojoRunBattleSettleUntilMs = 0;
+        var text = string.IsNullOrEmpty(note) ? "战败，脚本停止" : note;
+        if (text.IndexOf("战败", StringComparison.Ordinal) < 0)
         {
-            DojoRunBeginExitForHeal(string.IsNullOrEmpty(note)
-                ? "战败退出道场→治疗→重新挑战"
-                : note);
-            return;
+            text = "战败，" + text;
         }
 
-        DojoRunBeginFloraThenRestart(string.IsNullOrEmpty(note)
-            ? "战败已退出，法兰治疗后再挑战"
-            : note);
+        if (text.IndexOf("停止", StringComparison.Ordinal) < 0)
+        {
+            text = text + "，脚本停止";
+        }
+
+        WriteLog("dojo-run defeat stop " + text);
+        StopDojoRun(text);
     }
 
     /// <summary>
@@ -28405,37 +28794,59 @@ public static partial class SeqChapterTestUi
     }
 
     /// <summary>
-    /// 战后：先按战斗结果判定；战败→退出道场、法兰治疗、再开挑战；胜利→确认在 9201 再进 AfterBattle，等一会儿。
-    /// 层数&gt;70 时战后层数不加，人会被送出道场：去治疗再重进，不停脚本，层数稳定后再记有没有推进。
-    /// 层数≤70 且目标层≥31 的看血在 AfterBattle 里做。返回 true 表示本 tick 已处理完，调用方应 return。
+    /// 战后 3 秒观察结束（或地图晚到补判）：战败停；胜利在 9201 再等 AfterBattle；
+    /// 层数&gt;70 踢到 1154 则治疗重进；异常回法兰 1000 当战败停（避免干等 9201）。
+    /// 返回 true 表示本 tick 已处理完。
     /// </summary>
     private static bool TryDojoHandleBattleEnded(int floor, string floorName, long now)
     {
         if (_dojoRunExpectExitReenter)
         {
             _dojoRunAwaitPostBattleMap = false;
+            _dojoRunBattleSettleUntilMs = 0;
             return false;
         }
 
-        // 1) 战斗结果：forceQuitBattle = 战败（随后会被踢到 1154）
-        if (_dojoRunSawForceQuit)
+        // 1) 战败：forceQuit、踢到 1154，或异常回法兰 1000（非主动退出治疗）
+        if (_dojoRunSawForceQuit || IsForceQuitBattleNow())
         {
             _dojoRunAwaitPostBattleMap = false;
-            DojoRunBeginDefeatRecover("战败（" + FormatDojoLayerLabel()
-                                      + (floor == DojoWarpTargetFloor ? "→1154" : "")
-                                      + "）");
+            _dojoRunBattleSettleUntilMs = 0;
+            var where = floor == DojoWarpTargetFloor
+                ? "→1154"
+                : (floor == DojoReturnFloor ? "→1000" : "");
+            DojoRunStopOnDefeat("战败（" + FormatDojoLayerLabel() + where + "）");
+            return true;
+        }
+
+        if (floor == DojoWarpTargetFloor && !DojoRunHealAfterEveryBattle())
+        {
+            _dojoRunAwaitPostBattleMap = false;
+            _dojoRunBattleSettleUntilMs = 0;
+            DojoRunStopOnDefeat("战败→1154（" + FormatDojoLayerLabel() + "）");
+            return true;
+        }
+
+        if (floor == DojoReturnFloor)
+        {
+            _dojoRunAwaitPostBattleMap = false;
+            _dojoRunBattleSettleUntilMs = 0;
+            DojoRunStopOnDefeat("战后异常回法兰1000（" + FormatDojoLayerLabel() + "）");
             return true;
         }
 
         // 2) 胜利：必须确认在 9201，再等一会儿。看血在 AfterBattle。
         if (IsInsideDojoMap(floor, floorName))
         {
-            if (!_dojoRunAwaitPostBattleMap || _dojoRunPhase != DojoRunAfterBattle)
+            // 3 秒观察刚结束、或地图晚到第一次落到 9201、或尚未进 AfterBattle → 记过层
+            if (_dojoRunBattleSettleUntilMs > 0 || _dojoRunAwaitPostBattleMap
+                || _dojoRunPhase != DojoRunAfterBattle)
             {
                 _dojoRunFloorClear++;
             }
 
             _dojoRunAwaitPostBattleMap = false;
+            _dojoRunBattleSettleUntilMs = 0;
             _dojoRunPhase = DojoRunAfterBattle;
             _dojoRunDelayUntilMs = now + DojoAfterBattleMs;
             _dojoRunTalkPicked = false;
@@ -28450,6 +28861,7 @@ public static partial class SeqChapterTestUi
         if (floor == DojoWarpTargetFloor && DojoRunHealAfterEveryBattle())
         {
             _dojoRunAwaitPostBattleMap = false;
+            _dojoRunBattleSettleUntilMs = 0;
             if (_dojoRunPhase != DojoRunAfterBattle)
             {
                 _dojoRunFloorClear++;
@@ -28459,20 +28871,13 @@ public static partial class SeqChapterTestUi
             return true;
         }
 
-        // 胜利却已在 1154：结果与地图不一致，暂停
-        if (floor == DojoWarpTargetFloor)
-        {
-            _dojoRunAwaitPostBattleMap = false;
-            StopDojoRun("胜利判定后却在1154，脚本暂停");
-            return true;
-        }
-
-        // 胜利，地图尚未落到 9201
+        // 地图尚未落到 9201/1154/1000
         _dojoRunAwaitPostBattleMap = true;
+        _dojoRunBattleSettleUntilMs = 0;
         _dojoRunPhase = DojoRunAfterBattle;
         _dojoRunDelayUntilMs = now + 800;
-        _dojoRunNote = "胜利，确认9201… 现" + floor + " " + floorName;
-        WriteLog("dojo-run battle win settle floor=" + floor + " name=" + floorName);
+        _dojoRunNote = "战后确认地图… 现" + floor + " " + floorName;
+        WriteLog("dojo-run battle settle floor=" + floor + " name=" + floorName);
         return true;
     }
 
@@ -36380,10 +36785,12 @@ public static partial class SeqChapterTestUi
         {
             _dojoRunSawForceQuit = false;
             _dojoRunAwaitPostBattleMap = false;
+            _dojoRunBattleSettleUntilMs = 0;
             _dojoRunBattleLayer = _dojoRunLayer;
             _dojoRunStallSettleUntilMs = 0;
             if (_dojoRunPhase == DojoRunWaitBattle || _dojoRunPhase == DojoRunTalk || _dojoRunPhase == DojoRunNav
-                || _dojoRunPhase == DojoRunEnter || _dojoRunPhase == DojoRunWaitFloor)
+                || _dojoRunPhase == DojoRunEnter || _dojoRunPhase == DojoRunWaitFloor
+                || _dojoRunPhase == DojoRunAfterBattle)
             {
                 _dojoRunPhase = DojoRunInBattle;
                 _dojoRunNote = "已进战 " + FormatDojoLayerLabel();
@@ -36398,15 +36805,25 @@ public static partial class SeqChapterTestUi
 
         if (!inBattle && _dojoRunPrevInBattle)
         {
-            // 先战斗结果，再（胜利时）确认 9201 后续打
+            // 出战边沿：已见 forceQuit 立刻停；否则先观察 3 秒再判（对齐噩梦）
             if (_dojoRunPhase == DojoRunInBattle || _dojoRunPhase == DojoRunWaitBattle)
             {
-                if (TryDojoHandleBattleEnded(floor, floorName, now))
+                _dojoRunPrevInBattle = false;
+                if (_dojoRunSawForceQuit || IsForceQuitBattleNow())
                 {
-                    _dojoRunPrevInBattle = false;
+                    DojoRunStopOnDefeat("战败（" + FormatDojoLayerLabel() + "）");
                     RefreshScriptRunStatus();
                     return;
                 }
+
+                _dojoRunPhase = DojoRunAfterBattle;
+                _dojoRunBattleSettleUntilMs = now + DojoRunBattleSettleMs;
+                _dojoRunAwaitPostBattleMap = false;
+                _dojoRunNote = "战后观察3秒… " + FormatDojoLayerLabel();
+                WriteLog("dojo-run battle settle start layer=" + _dojoRunLayer
+                         + " floor=" + floor + " name=" + floorName);
+                RefreshScriptRunStatus();
+                return;
             }
         }
 
@@ -36418,7 +36835,28 @@ public static partial class SeqChapterTestUi
             return;
         }
 
-        // 胜利后地图晚到：继续等 9201
+        // 出战后 3 秒观察：到期再判胜负
+        if (_dojoRunBattleSettleUntilMs > 0 && _dojoRunPhase == DojoRunAfterBattle)
+        {
+            if (now < _dojoRunBattleSettleUntilMs)
+            {
+                var left = (_dojoRunBattleSettleUntilMs - now + 999) / 1000;
+                _dojoRunNote = "战后观察 " + left + "秒… " + FormatDojoLayerLabel()
+                               + " 现" + floor + " " + floorName;
+                RefreshScriptRunStatus();
+                return;
+            }
+
+            if (TryDojoHandleBattleEnded(floor, floorName, now))
+            {
+                RefreshScriptRunStatus();
+                return;
+            }
+
+            _dojoRunBattleSettleUntilMs = 0;
+        }
+
+        // 地图晚到：继续等 9201/1154
         if (_dojoRunAwaitPostBattleMap && _dojoRunPhase == DojoRunAfterBattle)
         {
             if (TryDojoHandleBattleEnded(floor, floorName, now))
@@ -36849,8 +37287,8 @@ public static partial class SeqChapterTestUi
                             break;
                         }
 
-                        DojoRunBeginDefeatRecover("战败→1154（" + FormatDojoLayerLabel() + "）");
-                        break;
+                        DojoRunStopOnDefeat("战败→1154（" + FormatDojoLayerLabel() + "）");
+                        return;
                     }
 
                     DojoRunBeginReturn("不在道场内，打开挑战·百人");
@@ -36957,6 +37395,11 @@ public static partial class SeqChapterTestUi
                 break;
 
             case DojoRunAfterBattle:
+                if (_dojoRunBattleSettleUntilMs > 0)
+                {
+                    break;
+                }
+
                 if (_dojoRunAwaitPostBattleMap)
                 {
                     if (TryDojoHandleBattleEnded(floor, floorName, now))
@@ -36977,7 +37420,13 @@ public static partial class SeqChapterTestUi
                             break;
                         }
 
-                        StopDojoRun("战后不在9201而在1154，脚本暂停");
+                        DojoRunStopOnDefeat("战后不在9201而在1154");
+                        return;
+                    }
+
+                    if (floor == DojoReturnFloor && !_dojoRunExpectExitReenter)
+                    {
+                        DojoRunStopOnDefeat("战后不在9201而在法兰1000");
                         return;
                     }
 

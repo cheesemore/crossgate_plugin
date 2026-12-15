@@ -37,13 +37,27 @@ public static partial class SeqChapterTestUi
             return "战斗中不能传送";
         }
 
-        int liveId;
-        string liveName;
-        if (!TryResolveVillageWarp(id, island, name, out liveId, out liveName))
+        // 与感恩脚本相同：有 Id 就直接 SendMisc("村庄传送", Id)，不依赖配表解析。
+        // 配表只用来补显示名；读不到也不挡发包。
+        int liveId = id;
+        string liveName = name;
+        int resolvedId;
+        string resolvedName;
+        if (TryResolveVillageWarp(id, island, name, out resolvedId, out resolvedName))
+        {
+            liveId = resolvedId;
+            liveName = resolvedName;
+        }
+        else if (id <= 0)
         {
             SetControlResult(false, "没有这个村庄");
             Tip("没有这个村庄");
             return "没有这个村庄";
+        }
+
+        if (string.IsNullOrEmpty(liveName))
+        {
+            liveName = "村庄" + liveId;
         }
 
         if (!TrySendVillageWarp(liveId))
@@ -70,17 +84,17 @@ public static partial class SeqChapterTestUi
                 "GetTbDirectWarpConfig",
                 BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
             var tb = getTb?.Invoke(cfgMgr, null);
-            var list = GetProp(tb, "DataList") as IList ?? GetMember(tb, "DataList") as IList;
-            if (list == null)
+            if (tb == null)
             {
                 return false;
             }
 
+            // Luban 表常见 DataMap；旧代码只读 DataList 会整表 miss。
+            object idHit = null;
             object nameHit = null;
-            for (var i = 0; i < list.Count; i++)
+            foreach (var row in EnumerateVillageWarpRows(tb))
             {
-                var row = list[i];
-                if (row == null || !VillageWarpRowMatches(row, island, name))
+                if (row == null)
                 {
                     continue;
                 }
@@ -88,25 +102,25 @@ public static partial class SeqChapterTestUi
                 var rowId = Convert.ToInt32(GetProp(row, "Id") ?? GetMember(row, "Id") ?? 0);
                 if (id > 0 && rowId == id)
                 {
-                    liveId = rowId;
-                    liveName = Convert.ToString(GetProp(row, "Name") ?? GetMember(row, "Name") ?? "") ?? "";
-                    return liveId > 0 && !string.IsNullOrEmpty(liveName);
+                    idHit = row;
+                    break;
                 }
 
-                if (nameHit == null)
+                if (nameHit == null && VillageWarpRowMatches(row, island, name))
                 {
                     nameHit = row;
                 }
             }
 
-            if (nameHit == null)
+            var hit = idHit ?? nameHit;
+            if (hit == null)
             {
                 return false;
             }
 
-            liveId = Convert.ToInt32(GetProp(nameHit, "Id") ?? GetMember(nameHit, "Id") ?? 0);
-            liveName = Convert.ToString(GetProp(nameHit, "Name") ?? GetMember(nameHit, "Name") ?? "") ?? "";
-            return liveId > 0 && !string.IsNullOrEmpty(liveName);
+            liveId = Convert.ToInt32(GetProp(hit, "Id") ?? GetMember(hit, "Id") ?? 0);
+            liveName = Convert.ToString(GetProp(hit, "Name") ?? GetMember(hit, "Name") ?? "") ?? "";
+            return liveId > 0;
         }
         catch (Exception ex)
         {
@@ -115,9 +129,36 @@ public static partial class SeqChapterTestUi
         }
     }
 
+    private static IEnumerable EnumerateVillageWarpRows(object tb)
+    {
+        var list = GetProp(tb, "DataList") as IList
+            ?? GetMember(tb, "DataList") as IList
+            ?? GetMember(tb, "_dataList") as IList;
+        if (list != null)
+        {
+            return list;
+        }
+
+        var map = GetProp(tb, "DataMap") as IDictionary
+            ?? GetMember(tb, "DataMap") as IDictionary
+            ?? GetMember(tb, "_dataMap") as IDictionary;
+        if (map != null)
+        {
+            return map.Values;
+        }
+
+        return Array.Empty<object>();
+    }
+
     private static bool VillageWarpRowMatches(object row, string island, string name)
     {
         var rowName = Convert.ToString(GetProp(row, "Name") ?? GetMember(row, "Name") ?? "") ?? "";
+        if (string.IsNullOrEmpty(rowName))
+        {
+            return false;
+        }
+
+        // 有名字时以名字为准；岛屿只做可选过滤，避免中控岛屿文案与表不一致时整表 miss。
         if (!string.IsNullOrEmpty(name) && !string.Equals(rowName, name, StringComparison.Ordinal))
         {
             return false;
@@ -125,10 +166,15 @@ public static partial class SeqChapterTestUi
 
         if (string.IsNullOrEmpty(island))
         {
-            return !string.IsNullOrEmpty(rowName);
+            return true;
         }
 
         var rowIsland = Convert.ToString(GetProp(row, "Island") ?? GetMember(row, "Island") ?? "") ?? "";
+        if (string.IsNullOrEmpty(rowIsland))
+        {
+            return true;
+        }
+
         return string.Equals(rowIsland, island, StringComparison.Ordinal);
     }
 

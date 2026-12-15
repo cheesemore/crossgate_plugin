@@ -3255,22 +3255,12 @@ class CentralControlApp:
         req = ipc.send_command(iid, cmd, **params)
         ok, ack = ipc.wait_ack(iid, req, timeout=8)
         msg = str((ack or {}).get("msg") or "")
-        if not ok or not (
-            msg.startswith("已启动")
-            or msg.startswith("已探测")
-            or msg.startswith("已存")
-            or msg.startswith("已整理")
-            or msg.startswith("已验证")
-        ):
+        # 「已启动」=异步脚本；其它「已…」(已换到/已在/已探测/已存/已整理/已验证…)当场成功
+        if not ok or not msg.startswith("已"):
             lines.append("失败 " + who + " " + cmd + "：" + (msg or "无应答"))
             self.root.after(0, paint)
             return False, msg
-        if (
-            msg.startswith("已探测")
-            or msg.startswith("已存")
-            or msg.startswith("已整理")
-            or msg.startswith("已验证")
-        ):
+        if not msg.startswith("已启动"):
             lines.append(who + "：" + msg)
             self.root.after(0, paint)
             return True, msg
@@ -3527,6 +3517,21 @@ class CentralControlApp:
                     return "fail"
             lines.append("双方已到交易点")
             self.root.after(0, paint)
+
+        # 就位后双方切到 1 线（交易 / 分发 / 宠装交易共用本函数）
+        lines.append("就位后切到1线：" + name_a + " + " + name_b)
+        self.root.after(0, paint)
+        for iid, name in ((a_iid, name_a), (b_iid, name_b)):
+            if not gen_alive():
+                return "cancel"
+            ok, msg = start_wait(iid, name, "switch_line", timeout=30, line=1)
+            if not ok:
+                lines.append("失败 " + name + " 切1线：" + (msg or ""))
+                self.root.after(0, paint)
+                return "fail" if msg != "已取消" else "cancel"
+            lines.append(name + " " + (msg or "已切1线"))
+            self.root.after(0, paint)
+        time.sleep(1.0)
 
         round_n = 0
         stagnant = 0
@@ -4634,7 +4639,9 @@ class CentralControlApp:
         return layer >= 3
 
     def _relay_run_script(self, person, iid: str, name: str, call, lines: list[str], paint, gen: int):
-        """噩梦百人勾选且层数不低于 3 时先补魔池。百人和噩梦先法兰治疗再打。水晶之地自己每轮治疗。取消返回 None，失败返回 False。"""
+        """噩梦百人勾选且层数不低于 3 时先补魔池。百人和噩梦先法兰治疗再打。
+        战败重试（传递挑战层）：普通百人额外 2 次、噩梦额外 1 次，每次重试前都先治疗。
+        水晶之地自己每轮治疗。取消返回 None，失败返回 False。"""
         acc = self._relay_account_for_window(iid)
         if acc is None:
             lines.append(name + " 未对上账号")
@@ -4672,8 +4679,8 @@ class CentralControlApp:
             if not ok:
                 return False
             run = {
-                "dojo": ("普通百人", "dojo_run", "layer", True, {}, "普通百人未打完", "普通百人打完"),
-                "hell": ("噩梦百人", "dojo_hell", "layer", True, {}, "噩梦百人未打完", "噩梦百人打完"),
+                "dojo": ("普通百人", "dojo_run", "layer", True, {}, "普通百人未打完", "普通百人打完", 2),
+                "hell": ("噩梦百人", "dojo_hell", "layer", True, {}, "噩梦百人未打完", "噩梦百人打完", 1),
                 "crystal": (
                     "水晶之地",
                     "crystal_challenge",
@@ -4682,6 +4689,7 @@ class CentralControlApp:
                     {"max_wins": 3},
                     "水晶之地未打完",
                     "水晶之地打完",
+                    0,
                 ),
                 "gem": (
                     "宝石圣域",
@@ -4691,36 +4699,71 @@ class CentralControlApp:
                     {"max_wins": 3},
                     "宝石圣域未打完",
                     "宝石圣域打完",
+                    0,
                 ),
             }.get(kind if enabled else "")
             if run is None:
                 continue
-            title, cmd, param, heal_first, extra, fail_text, done_text = run
-            if heal_first:
-                self._relay_set_status(person.id, "法兰治疗")
-                lines.append(name + " 法兰治疗")
-                paint()
-                ok, _heal = call(iid, name, "flora_heal", timeout=300, town_only=False)
-                if not self._relay_alive(gen):
-                    return None
-                if not ok:
-                    lines.append(name + " 法兰治疗失败")
-                    paint()
-                    return False
-            self._relay_set_status(person.id, title)
-            lines.append(name + " " + title + " 目标" + str(layer))
-            paint()
+            title, cmd, param, heal_first, extra, fail_text, done_text, defeat_extra = run
             params = {param: int(layer)}
             params.update(extra)
-            ok, _run = call(iid, name, cmd, timeout=28800, **params)
-            if not self._relay_alive(gen):
-                return None
-            if not ok:
-                lines.append(name + " " + fail_text)
+            attempt = 0
+            max_attempts = 1 + int(defeat_extra or 0)
+            while attempt < max_attempts:
+                attempt += 1
+                if heal_first:
+                    heal_note = "法兰治疗"
+                    if attempt > 1:
+                        heal_note = "战败后再治疗（第" + str(attempt - 1) + "次额外尝试前）"
+                    self._relay_set_status(person.id, heal_note)
+                    lines.append(name + " " + heal_note)
+                    paint()
+                    ok, _heal = call(iid, name, "flora_heal", timeout=300, town_only=False)
+                    if not self._relay_alive(gen):
+                        return None
+                    if not ok:
+                        lines.append(name + " 法兰治疗失败")
+                        paint()
+                        return False
+                run_note = title + " 目标" + str(layer)
+                if attempt > 1:
+                    run_note = (
+                        title
+                        + " 战败重试 "
+                        + str(attempt - 1)
+                        + "/"
+                        + str(defeat_extra)
+                        + " 目标"
+                        + str(layer)
+                    )
+                self._relay_set_status(person.id, run_note)
+                lines.append(name + " " + run_note)
+                paint()
+                ok, run_msg = call(iid, name, cmd, timeout=28800, **params)
+                if not self._relay_alive(gen):
+                    return None
+                if ok:
+                    lines.append(name + " " + done_text)
+                    paint()
+                    break
+                defeat = "战败" in str(run_msg or "")
+                if defeat and attempt < max_attempts:
+                    lines.append(
+                        name
+                        + " "
+                        + title
+                        + " 战败，准备额外尝试 "
+                        + str(attempt)
+                        + "/"
+                        + str(defeat_extra)
+                        + "："
+                        + str(run_msg or "")
+                    )
+                    paint()
+                    continue
+                lines.append(name + " " + fail_text + ("：" + str(run_msg) if run_msg else ""))
                 paint()
                 return False
-            lines.append(name + " " + done_text)
-            paint()
         return True
 
     def _relay_run(self, gen: int) -> None:
@@ -6823,6 +6866,21 @@ class CentralControlApp:
                     return "fail"
             lines.append("双方已到交易点")
             self.root.after(0, paint)
+
+        # 就位后双方切到 1 线
+        lines.append("就位后切到1线：" + name_a + " + " + name_b)
+        self.root.after(0, paint)
+        for iid, name in ((a_iid, name_a), (b_iid, name_b)):
+            if gen != self._dist_gen:
+                return "cancel"
+            ok, msg = start_wait(iid, name, "switch_line", timeout=30, line=1)
+            if not ok:
+                lines.append("失败 " + name + " 切1线：" + (msg or ""))
+                self.root.after(0, paint)
+                return "fail" if msg != "已取消" else "cancel"
+            lines.append(name + " " + (msg or "已切1线"))
+            self.root.after(0, paint)
+        time.sleep(1.0)
 
         remaining = max(1, int(qty))
         delivered = 0

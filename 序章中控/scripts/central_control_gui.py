@@ -3033,22 +3033,12 @@ class CentralControlApp:
         req = ipc.send_command(iid, cmd, **params)
         ok, ack = ipc.wait_ack(iid, req, timeout=8)
         msg = str((ack or {}).get("msg") or "")
-        if not ok or not (
-            msg.startswith("已启动")
-            or msg.startswith("已探测")
-            or msg.startswith("已存")
-            or msg.startswith("已整理")
-            or msg.startswith("已验证")
-        ):
+        # 「已启动」=异步脚本；其它「已…」(已换到/已在/已探测/已存/已整理/已验证…)当场成功
+        if not ok or not msg.startswith("已"):
             lines.append("失败 " + name + " " + cmd + "：" + (msg or "无应答"))
             self.root.after(0, paint)
             return False, msg
-        if (
-            msg.startswith("已探测")
-            or msg.startswith("已存")
-            or msg.startswith("已整理")
-            or msg.startswith("已验证")
-        ):
+        if not msg.startswith("已启动"):
             lines.append(name + "：" + msg)
             self.root.after(0, paint)
             return True, msg
@@ -3305,6 +3295,21 @@ class CentralControlApp:
                     return "fail"
             lines.append("双方已到交易点")
             self.root.after(0, paint)
+
+        # 就位后双方切到 1 线（交易 / 分发 / 宠装交易共用本函数）
+        lines.append("就位后切到1线：" + name_a + " + " + name_b)
+        self.root.after(0, paint)
+        for iid, name in ((a_iid, name_a), (b_iid, name_b)):
+            if not gen_alive():
+                return "cancel"
+            ok, msg = start_wait(iid, name, "switch_line", timeout=30, line=1)
+            if not ok:
+                lines.append("失败 " + name + " 切1线：" + (msg or ""))
+                self.root.after(0, paint)
+                return "fail" if msg != "已取消" else "cancel"
+            lines.append(name + " " + (msg or "已切1线"))
+            self.root.after(0, paint)
+        time.sleep(1.0)
 
         round_n = 0
         stagnant = 0
@@ -5422,6 +5427,21 @@ class CentralControlApp:
                     return "fail"
             lines.append("双方已到交易点")
             self.root.after(0, paint)
+
+        # 就位后双方切到 1 线
+        lines.append("就位后切到1线：" + name_a + " + " + name_b)
+        self.root.after(0, paint)
+        for iid, name in ((a_iid, name_a), (b_iid, name_b)):
+            if gen != self._dist_gen:
+                return "cancel"
+            ok, msg = start_wait(iid, name, "switch_line", timeout=30, line=1)
+            if not ok:
+                lines.append("失败 " + name + " 切1线：" + (msg or ""))
+                self.root.after(0, paint)
+                return "fail" if msg != "已取消" else "cancel"
+            lines.append(name + " " + (msg or "已切1线"))
+            self.root.after(0, paint)
+        time.sleep(1.0)
 
         remaining = max(1, int(qty))
         delivered = 0

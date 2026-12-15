@@ -472,6 +472,8 @@ def build_exe(
         if name == "seqchapter_test_ui" and not self_use:
             _ensure_single_to_aoe_off(seal_dst)
             _ensure_single_to_aoe_off(tools_dst)
+            _ensure_dojo_combo_ex_off(seal_dst)
+            _ensure_dojo_combo_ex_off(tools_dst)
         if name == "seqchapter_test_ui" and not self_use and not advanced:
             _hide_baptism_for_fusion(seal_dst)
             _hide_baptism_for_fusion(tools_dst)
@@ -730,6 +732,8 @@ def _build_window_monitor_exe(out_dir: Path) -> None:
 
 _SINGLE_TO_AOE_ON = "private const bool EnableSingleToAoeFeature = true;"
 _SINGLE_TO_AOE_OFF = "private const bool EnableSingleToAoeFeature = false;"
+_DOJO_COMBO_EX_ON = "private const bool EnableDojoComboExPetFeature = true;"
+_DOJO_COMBO_EX_OFF = "private const bool EnableDojoComboExPetFeature = false;"
 
 
 def _ensure_single_to_aoe_off(folder: Path) -> None:
@@ -748,6 +752,23 @@ def _ensure_single_to_aoe_off(folder: Path) -> None:
     halloween = folder / "SeqChapterHalloween.cs"
     if not halloween.is_file() or "EnableSingleToAoeFeature" not in halloween.read_text(encoding="utf-8"):
         raise RuntimeError(f"万圣脚本没有接到 EnableSingleToAoeFeature: {halloween}")
+
+
+def _ensure_dojo_combo_ex_off(folder: Path) -> None:
+    """融合版、高阶版关掉百人连击·EX宠技；自用版不调用本函数。"""
+    cs = folder / "SeqChapterTestUi.cs"
+    if not cs.is_file():
+        raise FileNotFoundError(f"缺少 {cs}")
+    text = cs.read_text(encoding="utf-8")
+    if text.count(_DOJO_COMBO_EX_ON) > 1:
+        raise RuntimeError("EnableDojoComboExPetFeature = true 出现多次，拒绝打包")
+    if _DOJO_COMBO_EX_ON not in text and _DOJO_COMBO_EX_OFF not in text:
+        raise RuntimeError(f"缺少 EnableDojoComboExPetFeature: {cs}")
+    if _DOJO_COMBO_EX_ON in text:
+        text = text.replace(_DOJO_COMBO_EX_ON, _DOJO_COMBO_EX_OFF, 1)
+        cs.write_text(text, encoding="utf-8")
+    if text.count(_DOJO_COMBO_EX_OFF) != 1 or _DOJO_COMBO_EX_ON in text:
+        raise RuntimeError(f"包内副本没有关掉百人连击·EX宠技: {cs}")
 
 
 def _assert_single_to_aoe_pack(folder: Path, app_name: str) -> None:
