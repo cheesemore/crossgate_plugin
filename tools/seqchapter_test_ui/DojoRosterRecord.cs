@@ -10,11 +10,15 @@ using System.Text;
 /// 同层怪物组只留最新一场；怪物血蓝按 ID 维护最低/最高。
 /// 同一个开关也负责 AI 学习（百人战斗才记，含噩梦）。
 /// <c>EnableDojoRosterRecord</c> 本机为 true；发傻瓜包时由 publish_foolproof 改成 false。
+/// 傻瓜包同时把本机名册写进 <c>BundledDojoRosterBase64</c>，对层只用这份，不读玩家本机文件。
 /// </summary>
 public static partial class SeqChapterTestUi
 {
     /// <summary>false=傻瓜包不编译进可用路径（设置不显示、不记）。本机保持 true。</summary>
     private const bool EnableDojoRosterRecord = true;
+
+    /// <summary>空=读本机 ~/.seqchapter_helper/dojo_roster.jsonl。傻瓜包发布时填入名册的 Base64。</summary>
+    private const string BundledDojoRosterBase64 = "";
     /// <summary>设置页开关，默认关。百人怪物组已经记完。仅本机 const 为 true 时生效。</summary>
     private static bool _dojoRosterOn = false;
 
@@ -528,14 +532,32 @@ public static partial class SeqChapterTestUi
         _dojoRosterMonsters.Clear();
         try
         {
-            var path = GetDojoRosterPath();
-            if (!File.Exists(path))
+            string[] lines;
+            string origin;
+            if (!string.IsNullOrEmpty(BundledDojoRosterBase64))
             {
-                WriteLog("dojo-roster 新表 " + path);
-                return;
-            }
+                var raw = Convert.FromBase64String(BundledDojoRosterBase64);
+                var text = Encoding.UTF8.GetString(raw);
+                if (text.Length > 0 && text[0] == '\uFEFF')
+                {
+                    text = text.Substring(1);
+                }
 
-            var lines = File.ReadAllLines(path, Encoding.UTF8);
+                lines = text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
+                origin = "随包名册";
+            }
+            else
+            {
+                var path = GetDojoRosterPath();
+                if (!File.Exists(path))
+                {
+                    WriteLog("dojo-roster 新表 " + path);
+                    return;
+                }
+
+                lines = File.ReadAllLines(path, Encoding.UTF8);
+                origin = path;
+            }
             var floorUnits = new Dictionary<int, List<DojoRosterUnit>>();
             var floorNames = new Dictionary<int, string>();
             for (var i = 0; i < lines.Length; i++)
@@ -622,7 +644,7 @@ public static partial class SeqChapterTestUi
             }
 
             WriteLog("dojo-roster 已载入 层" + _dojoRosterFloors.Count
-                     + " 怪" + _dojoRosterMonsters.Count + " " + path);
+                     + " 怪" + _dojoRosterMonsters.Count + " " + origin);
         }
         catch (Exception ex)
         {
@@ -632,6 +654,11 @@ public static partial class SeqChapterTestUi
 
     private static void SaveDojoRoster()
     {
+        if (!string.IsNullOrEmpty(BundledDojoRosterBase64))
+        {
+            return;
+        }
+
         try
         {
             var path = GetDojoRosterPath();

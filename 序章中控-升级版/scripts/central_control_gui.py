@@ -4,7 +4,7 @@
 
 原版「序章中控」保持不动，这是单独的一份。
 
-指令：打钱 / 日常 / 一键丢弃道具 / 一键合成宠装 / 百人 / 噩梦 / 挑战 / 治疗回城 / 一键加点 / 大乱斗报名 / 道具传递 / 道具分发 / 6级宝石传递 / 开始遇敌 / 停止遇敌 / 一键打卡 / 存钱 / 跳过动画。
+指令：打钱 / 日常 / 一键丢弃道具 / 一键合成宠装 / 百人 / 噩梦 / 挑战 / 治疗回城 / 一键加点 / 大乱斗报名 / 自动匹配巅峰赛（私有） / 道具传递 / 道具分发 / 6级宝石传递 / 开始遇敌 / 停止遇敌 / 一键打卡 / 存钱 / 跳过动画。
 交易：多给出方排队→单接收方；回城点2→1000(65,73)；可选超银取/存；全部交易。
 分发：单给出方→多接收方（反向）；背包堆叠 + 单次交易数量（格）；可选超银取/存。
 宠装交易：多个账号把身上的宠装交易给一个账号，每收到一轮就合成，直到其它号空了或接收方满了。
@@ -41,6 +41,8 @@ from assistant_common.pet_equip_view import paint_pet_equip_view  # noqa: E402
 from assistant_common.accounts import (  # noqa: E402
     RELAY_CRYSTAL_DIFF_DEFAULT,
     RELAY_CRYSTAL_DIFF_MAX,
+    RELAY_FAME_DIFF_DEFAULT,
+    RELAY_FAME_DIFF_MAX,
     RELAY_DOJO_LAYER_DEFAULT,
     RELAY_DOJO_LAYER_MAX,
     RELAY_GEM_DIFF_DEFAULT,
@@ -452,6 +454,7 @@ class CentralControlApp:
             ("flora", "治疗回城", False),
             ("auto_point", "一键加点", False),
             ("brawl", "自动报名大乱斗", False),
+            ("peak_match", "自动匹配巅峰赛", True),
             ("item_transfer", "道具传递", False),
             ("item_distribute", "道具分发", False),
             ("gem6_transfer", "6级宝石传递", True),
@@ -1425,8 +1428,9 @@ class CentralControlApp:
             text=(
                 "默认只打百人和噩梦百人。"
                 "水晶之地难度 1–7，默认 6。"
+                "声望之城难度 1–7，默认 6。"
                 "宝石圣域难度 1–7，默认 7。"
-                "魔域幻境难度 1–3，默认 3。这三项默认不挑战。"
+                "魔域幻境难度 1–3，默认 3。这四项默认不挑战。"
             ),
             foreground="#666",
             wraplength=480,
@@ -1438,6 +1442,8 @@ class CentralControlApp:
         hell_layer = tk.StringVar(value=str(src.relay_hell_layer))
         crystal_on = tk.BooleanVar(value=bool(src.relay_crystal))
         crystal_diff = tk.StringVar(value=str(src.relay_crystal_diff))
+        fame_on = tk.BooleanVar(value=bool(src.relay_fame))
+        fame_diff = tk.StringVar(value=str(src.relay_fame_diff))
         gem_on = tk.BooleanVar(value=bool(src.relay_gem))
         gem_diff = tk.StringVar(value=str(src.relay_gem_diff))
         illusion_on = tk.BooleanVar(value=bool(src.relay_illusion))
@@ -1446,8 +1452,9 @@ class CentralControlApp:
             (2, "百人", dojo_on, "层数", dojo_layer),
             (3, "噩梦百人", hell_on, "层数", hell_layer),
             (4, "挑战-水晶之地", crystal_on, "难度", crystal_diff),
-            (5, "挑战-宝石圣域", gem_on, "难度", gem_diff),
-            (6, "挑战-魔域幻境", illusion_on, "难度", illusion_diff),
+            (5, "挑战-声望之城", fame_on, "难度", fame_diff),
+            (6, "挑战-宝石圣域", gem_on, "难度", gem_diff),
+            (7, "挑战-魔域幻境", illusion_on, "难度", illusion_diff),
         )
         for row, name, flag, kind, value in rows:
             ttk.Checkbutton(body, text=name, variable=flag).grid(
@@ -1463,6 +1470,8 @@ class CentralControlApp:
             hell_layer.set(str(RELAY_HELL_LAYER_DEFAULT))
             crystal_on.set(False)
             crystal_diff.set(str(RELAY_CRYSTAL_DIFF_DEFAULT))
+            fame_on.set(False)
+            fame_diff.set(str(RELAY_FAME_DIFF_DEFAULT))
             gem_on.set(False)
             gem_diff.set(str(RELAY_GEM_DIFF_DEFAULT))
             illusion_on.set(False)
@@ -1473,6 +1482,7 @@ class CentralControlApp:
                 ("百人层数", dojo_layer, 1, RELAY_DOJO_LAYER_MAX),
                 ("噩梦百人层数", hell_layer, 1, RELAY_HELL_LAYER_MAX),
                 ("水晶之地难度", crystal_diff, 1, RELAY_CRYSTAL_DIFF_MAX),
+                ("声望之城难度", fame_diff, 1, RELAY_FAME_DIFF_MAX),
                 ("宝石圣域难度", gem_diff, 1, RELAY_GEM_DIFF_MAX),
                 ("魔域幻境难度", illusion_diff, 1, RELAY_ILLUSION_DIFF_MAX),
             )
@@ -1498,10 +1508,12 @@ class CentralControlApp:
                 acc.relay_hell_layer = parsed[1]
                 acc.relay_crystal = bool(crystal_on.get())
                 acc.relay_crystal_diff = parsed[2]
+                acc.relay_fame = bool(fame_on.get())
+                acc.relay_fame_diff = parsed[3]
                 acc.relay_gem = bool(gem_on.get())
-                acc.relay_gem_diff = parsed[3]
+                acc.relay_gem_diff = parsed[4]
                 acc.relay_illusion = bool(illusion_on.get())
-                acc.relay_illusion_diff = parsed[4]
+                acc.relay_illusion_diff = parsed[5]
                 try:
                     upsert_account(acc)
                 except ValueError as exc:
@@ -2349,6 +2361,8 @@ class CentralControlApp:
             self.broadcast_auto_point()
         elif key == "brawl":
             self.broadcast_brawl_sign()
+        elif key == "peak_match":
+            self.broadcast_peak_match()
         elif key == "item_transfer":
             self.broadcast_item_transfer()
         elif key == "item_distribute":
@@ -2584,6 +2598,9 @@ class CentralControlApp:
 
     def broadcast_brawl_sign(self) -> None:
         self._broadcast_script("自动报名大乱斗", "brawl_sign")
+
+    def broadcast_peak_match(self) -> None:
+        self._broadcast_script("自动匹配巅峰赛", "peak_match")
 
     def broadcast_item_transfer(self) -> None:
         keyword = (self.item_transfer_keyword_var.get() or "").strip() or "五仁"
@@ -4159,7 +4176,7 @@ class CentralControlApp:
         self.relay_status_tree.column("role", width=70, anchor=tk.CENTER)
         self.relay_status_tree.column("account", width=220, anchor=tk.W)
         self.relay_status_tree.column("config", width=260, anchor=tk.W)
-        self.relay_status_tree.column("status", width=220, anchor=tk.W)
+        self.relay_status_tree.column("status", width=360, anchor=tk.W)
         st_sb = ttk.Scrollbar(
             tree_wrap, orient=tk.VERTICAL, command=self.relay_status_tree.yview
         )
@@ -4589,7 +4606,7 @@ class CentralControlApp:
         return None
 
     def _relay_challenge_steps(self, acc) -> list[tuple]:
-        """(kind, enabled, layer, 要打的提示, 不打的提示)。dojo / hell / crystal / gem 会进本。"""
+        """(kind, enabled, layer, 要打的提示, 不打的提示)。dojo / hell / crystal / fame / gem 会进本。"""
         return [
             (
                 "dojo",
@@ -4611,6 +4628,13 @@ class CentralControlApp:
                 acc.relay_crystal_diff,
                 "测试开始挑战水晶之地难度" + str(acc.relay_crystal_diff),
                 "不打水晶之地难度" + str(acc.relay_crystal_diff),
+            ),
+            (
+                "fame",
+                acc.relay_fame,
+                acc.relay_fame_diff,
+                "测试开始挑战声望之城难度" + str(acc.relay_fame_diff),
+                "不打声望之城难度" + str(acc.relay_fame_diff),
             ),
             (
                 "gem",
@@ -4638,15 +4662,86 @@ class CentralControlApp:
             layer = 0
         return layer >= 3
 
+    def _relay_block_reason(self, msg: str) -> str:
+        text = str(msg or "")
+        if "料理" in text:
+            return "料理不够"
+        if "治疗" in text:
+            return "治疗失败"
+        if "补魔" in text or "魔池" in text:
+            return "补魔失败"
+        text = text.strip()
+        if not text:
+            return ""
+        return text if len(text) <= 18 else text[:18]
+
+    def _relay_step_outcome(self, ok: bool, msg: str) -> str:
+        """full=打完或没次数，partial=战败过多，none=没真正开打。"""
+        text = str(msg or "")
+        if "读不到" not in text and (
+            "没次数" in text
+            or "没有次数" in text
+            or "次数用完" in text
+            or "次数为0" in text
+            or "剩余次数为0" in text
+        ):
+            return "full"
+        if ok:
+            return "full"
+        if "战败" in text:
+            return "partial"
+        return "none"
+
+    def _relay_exec_label(self, finished: list[str], unfinished: list[str], blocked: str, fought: bool) -> str:
+        if not unfinished:
+            return "完全执行"
+        if finished or fought:
+            return "部分执行（" + "、".join(unfinished) + "未执行）"
+        if blocked:
+            return "未执行（" + blocked + "）"
+        return "未执行"
+
     def _relay_run_script(self, person, iid: str, name: str, call, lines: list[str], paint, gen: int):
         """噩梦百人勾选且层数不低于 3 时先补魔池。百人和噩梦先法兰治疗再打。
         战败重试（传递挑战层）：普通百人额外 2 次、噩梦额外 1 次，每次重试前都先治疗。
-        水晶之地自己每轮治疗。取消返回 None，失败返回 False。"""
+        没次数算完全执行并继续下一项。战败过多算部分执行。料理不够等没开打的算未执行。
+        取消返回 None，否则返回执行情况文字。"""
         acc = self._relay_account_for_window(iid)
         if acc is None:
             lines.append(name + " 未对上账号")
             paint()
-            return False
+            label = "未执行（未对上账号）"
+            self._relay_set_status(person.id, label)
+            return label
+        steps = list(self._relay_challenge_steps(acc))
+        finished: list[str] = []
+        unfinished: list[str] = []
+        blocked = ""
+        fought = False
+
+        def rest_titles(start: int) -> list[str]:
+            names = []
+            for later in steps[start:]:
+                later_kind, later_on = later[0], later[1]
+                if not later_on or later_kind not in ("dojo", "hell", "crystal", "fame", "gem"):
+                    continue
+                title = {
+                    "dojo": "普通百人",
+                    "hell": "噩梦百人",
+                    "crystal": "水晶之地",
+                    "fame": "声望之城",
+                    "gem": "宝石圣域",
+                }[later_kind]
+                names.append(title)
+            return names
+
+        def finish(blocked_reason: str):
+            label = self._relay_exec_label(finished, unfinished, blocked_reason, fought)
+            self._relay_set_status(person.id, label)
+            lines.append(name + " " + label)
+            paint()
+            return label
+
         if self._relay_needs_mp_check(acc):
             self._relay_set_status(person.id, "检查魔池")
             lines.append(name + " 检查魔池")
@@ -4657,7 +4752,8 @@ class CentralControlApp:
             if not ok:
                 lines.append(name + " 补魔失败")
                 paint()
-                return False
+                unfinished.extend(rest_titles(0))
+                return finish(self._relay_block_reason(msg) or "补魔失败")
         else:
             if not bool(getattr(acc, "relay_hell", False)):
                 skip = "未设置噩梦百人，不查魔池"
@@ -4666,7 +4762,7 @@ class CentralControlApp:
             self._relay_set_status(person.id, skip)
             lines.append(name + " " + skip)
             paint()
-        for kind, enabled, layer, start_text, skip_text in self._relay_challenge_steps(acc):
+        for index, (kind, enabled, layer, start_text, skip_text) in enumerate(steps):
             if not self._relay_alive(gen):
                 return None
             text = start_text if enabled else skip_text
@@ -4677,7 +4773,8 @@ class CentralControlApp:
             if not self._relay_alive(gen):
                 return None
             if not ok:
-                return False
+                lines.append(name + " 提示失败")
+                paint()
             run = {
                 "dojo": ("普通百人", "dojo_run", "layer", True, {}, "普通百人未打完", "普通百人打完", 2),
                 "hell": ("噩梦百人", "dojo_hell", "layer", True, {}, "噩梦百人未打完", "噩梦百人打完", 1),
@@ -4689,6 +4786,16 @@ class CentralControlApp:
                     {"max_wins": 3},
                     "水晶之地未打完",
                     "水晶之地打完",
+                    0,
+                ),
+                "fame": (
+                    "声望之城",
+                    "fame_challenge",
+                    "difficulty",
+                    False,
+                    {"max_wins": 3},
+                    "声望之城未打完",
+                    "声望之城打完",
                     0,
                 ),
                 "gem": (
@@ -4709,6 +4816,7 @@ class CentralControlApp:
             params.update(extra)
             attempt = 0
             max_attempts = 1 + int(defeat_extra or 0)
+            step_done = False
             while attempt < max_attempts:
                 attempt += 1
                 if heal_first:
@@ -4718,13 +4826,20 @@ class CentralControlApp:
                     self._relay_set_status(person.id, heal_note)
                     lines.append(name + " " + heal_note)
                     paint()
-                    ok, _heal = call(iid, name, "flora_heal", timeout=300, town_only=False)
+                    ok, heal_msg = call(iid, name, "flora_heal", timeout=300, town_only=False)
                     if not self._relay_alive(gen):
                         return None
                     if not ok:
-                        lines.append(name + " 法兰治疗失败")
+                        lines.append(name + " 法兰治疗失败" + ("：" + str(heal_msg) if heal_msg else ""))
                         paint()
-                        return False
+                        if attempt > 1:
+                            fought = True
+                        unfinished.append(title)
+                        unfinished.extend(rest_titles(index + 1))
+                        reason = self._relay_block_reason(heal_msg) or "治疗失败"
+                        if not blocked:
+                            blocked = reason
+                        return finish(blocked)
                 run_note = title + " 目标" + str(layer)
                 if attempt > 1:
                     run_note = (
@@ -4742,11 +4857,14 @@ class CentralControlApp:
                 ok, run_msg = call(iid, name, cmd, timeout=28800, **params)
                 if not self._relay_alive(gen):
                     return None
-                if ok:
-                    lines.append(name + " " + done_text)
+                outcome = self._relay_step_outcome(ok, run_msg)
+                if outcome == "full":
+                    lines.append(name + " " + done_text + ("：" + str(run_msg) if run_msg else ""))
                     paint()
+                    finished.append(title)
+                    step_done = True
                     break
-                defeat = "战败" in str(run_msg or "")
+                defeat = outcome == "partial"
                 if defeat and attempt < max_attempts:
                     lines.append(
                         name
@@ -4763,8 +4881,18 @@ class CentralControlApp:
                     continue
                 lines.append(name + " " + fail_text + ("：" + str(run_msg) if run_msg else ""))
                 paint()
-                return False
-        return True
+                if defeat:
+                    fought = True
+                unfinished.append(title)
+                unfinished.extend(rest_titles(index + 1))
+                if not defeat and not blocked:
+                    blocked = self._relay_block_reason(run_msg) or fail_text
+                return finish(blocked)
+            if not step_done and title not in unfinished:
+                unfinished.append(title)
+                unfinished.extend(rest_titles(index + 1))
+                return finish(blocked)
+        return finish(blocked)
 
     def _relay_run(self, gen: int) -> None:
         class Who:
@@ -4868,15 +4996,9 @@ class CentralControlApp:
 
         self._relay_set_status(main.id, "脚本执行中")
         paint()
-        script_ok = self._relay_run_script(main, main_iid, main_name, call, lines, paint, gen)
-        if script_ok is None or not self._relay_alive(gen):
+        script_status = self._relay_run_script(main, main_iid, main_name, call, lines, paint, gen)
+        if script_status is None or not self._relay_alive(gen):
             return
-        if not script_ok:
-            self._relay_set_status(main.id, "脚本失败，继续传递")
-            lines.append(main.label + " 脚本失败，继续传递")
-        else:
-            self._relay_set_status(main.id, "脚本完成")
-            lines.append(main.label + " 脚本完成")
         paint()
 
         giver = main
@@ -4891,26 +5013,17 @@ class CentralControlApp:
             if not hopped:
                 return
             if receiver.id == main.id:
-                self._relay_set_status(main.id, "已接回")
                 lines.append("已传回主号，结束")
                 paint()
-                for acc in order:
-                    self._relay_set_status(acc.id, "完成")
                 return
             self._relay_set_status(receiver.id, "脚本执行中")
             paint()
             r_iid, r_name = windows[receiver.id]
-            script_ok = self._relay_run_script(
+            script_status = self._relay_run_script(
                 receiver, r_iid, r_name, call, lines, paint, gen
             )
-            if script_ok is None or not self._relay_alive(gen):
+            if script_status is None or not self._relay_alive(gen):
                 return
-            if not script_ok:
-                self._relay_set_status(receiver.id, "脚本失败，继续传递")
-                lines.append(receiver.label + " 脚本失败，继续传递")
-            else:
-                self._relay_set_status(receiver.id, "脚本完成")
-                lines.append(receiver.label + " 脚本完成")
             paint()
             giver = receiver
 
@@ -5184,15 +5297,9 @@ class CentralControlApp:
         self._relay_set_status(main.id, "脚本执行中")
         lines.append(main.label + " 独自挑战")
         paint()
-        script_ok = self._relay_run_script(main, main.iid, main.label, call, lines, paint, gen)
-        if script_ok is None or not self._relay_alive(gen):
+        script_status = self._relay_run_script(main, main.iid, main.label, call, lines, paint, gen)
+        if script_status is None or not self._relay_alive(gen):
             return
-        if not script_ok:
-            self._relay_set_status(main.id, "脚本失败")
-            lines.append(main.label + " 脚本失败")
-        else:
-            self._relay_set_status(main.id, "脚本完成")
-            lines.append(main.label + " 脚本完成")
         paint()
 
     def _relay_trade_pet(

@@ -882,20 +882,29 @@ def apply_auto_stall_external(hotfix: Path, source: Path) -> tuple[bool, str]:
     if proc.returncode != 0:
         return False, out.strip() or "自动上架·DLL版补丁失败"
 
-    # 部署定价配置到 hotfixdata（DLL 运行时读取）
+    # 部署定价配置到 hotfixdata（DLL 运行时读取）。
+    # 游戏目录里已经有这份文件时，候选会落到目标自己身上，copy2 会报 same file 并中断后面的补丁。
     hotfix_dir = hotfix.parent
     price_txt = "seqchapter_auto_sell_prices.txt"
+    dst_price = hotfix_dir / price_txt
     candidates = [
         GAME_ROOT / "tools" / "seqchapter_auto_stall" / price_txt,
+        toolkit_root() / "patcher" / "seqchapter_auto_stall" / price_txt,
         toolkit_root() / "seqchapter_auto_stall" / price_txt,
-        hotfix_dir / price_txt,
+        dst_price,
     ]
     src_price = next((p for p in candidates if p.is_file()), None)
-    if src_price is not None:
-        shutil.copy2(src_price, hotfix_dir / price_txt)
-        msg = "已部署 DLL + 定价配置（面板脚本页「一键上架」）"
-    else:
+    if src_price is None:
         msg = "已部署 DLL，但未找到定价配置（请运行 tools/gen_auto_sell_price_cfg.py）"
+    else:
+        same = False
+        try:
+            same = src_price.resolve() == dst_price.resolve()
+        except OSError:
+            same = False
+        if not same:
+            shutil.copy2(src_price, dst_price)
+        msg = "已部署 DLL + 定价配置（面板脚本页「一键上架」）"
     return True, "自动上架·DLL版：" + msg
 
 

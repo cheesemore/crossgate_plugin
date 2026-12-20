@@ -1335,9 +1335,15 @@ public static partial class SeqChapterTestUi
                 return;
             }
 
-            if (pet.Status != RelayPetBattle)
+            if (!RelaySetBattleAndRestOthers(owner, pet.Slot))
             {
-                PetSplitSetStatus(owner, pet.Slot, RelayPetBattle);
+                _relayTries++;
+                if (_relayTries >= 12)
+                {
+                    RelayFail(item.Slot + "号没有设成出战");
+                    return;
+                }
+
                 _relayDelayUntilMs = now + 500;
                 return;
             }
@@ -1543,7 +1549,7 @@ public static partial class SeqChapterTestUi
         {
             var uid = _relayUids[_relaySlot];
             RelayPetSnap pet;
-            if (!RelayFindHighest(uid, out pet) || pet.Status == RelayPetBattle)
+            if (!RelayFindHighest(uid, out pet))
             {
                 _relaySlot++;
                 _relayTries = 0;
@@ -1551,41 +1557,22 @@ public static partial class SeqChapterTestUi
                 continue;
             }
 
-            if (_relayPhase == 1)
-            {
-                if (!PetSplitSetStatus(uid, pet.Slot, RelayPetBattle))
-                {
-                    RelayFail((_relaySlot + 1) + "号设出战失败");
-                    return;
-                }
-
-                _relayTakenSlot = pet.Slot;
-                RelayEnter(2, (_relaySlot + 1) + "号等出战");
-                return;
-            }
-
-            RelayPetSnap nowPet;
-            if (RelayReadSlot(uid, _relayTakenSlot, out nowPet) && nowPet.Status == RelayPetBattle)
+            if (RelaySetBattleAndRestOthers(uid, pet.Slot))
             {
                 _relaySlot++;
                 _relayTries = 0;
                 _relayPhase = 1;
                 continue;
-            }
-
-            if (!RelayTimedOut(now))
-            {
-                return;
             }
 
             _relayTries++;
-            if (_relayTries >= RelayMaxTries)
+            if (_relayTries >= 12)
             {
                 RelayFail((_relaySlot + 1) + "号没有设成出战");
                 return;
             }
 
-            _relayPhase = 1;
+            _relayDelayUntilMs = now + 500;
             return;
         }
 
@@ -1755,8 +1742,22 @@ public static partial class SeqChapterTestUi
             if (RelayFindMatch(owner, _relayWantName, _relayWantLevel, _relayWantId, out pet))
             {
                 _relayTakenSlot = pet.Slot;
-                PetSplitSetStatus(owner, pet.Slot, RelayPetBattle);
-                RelayEnter(8, "设出战");
+                if (!RelaySetBattleAndRestOthers(owner, pet.Slot))
+                {
+                    _relayTries++;
+                    if (_relayTries >= 12)
+                    {
+                        RelayFail(_relaySlot + "号没有设成出战");
+                        return;
+                    }
+
+                    _relayDelayUntilMs = now + 500;
+                    return;
+                }
+
+                _relayOkMsg = "已出战";
+                Tip("传递挑战：" + _relaySlot + "号已出战");
+                RelayEnter(9, "关闭仓库");
                 return;
             }
 
@@ -1767,16 +1768,28 @@ public static partial class SeqChapterTestUi
         if (_relayPhase == 8)
         {
             RelayPetSnap pet;
-            if (RelayFindMatch(owner, _relayWantName, _relayWantLevel, _relayWantId, out pet)
-                && pet.Status == RelayPetBattle)
+            if (RelayFindMatch(owner, _relayWantName, _relayWantLevel, _relayWantId, out pet))
             {
+                _relayTakenSlot = pet.Slot;
+                if (!RelaySetBattleAndRestOthers(owner, pet.Slot))
+                {
+                    _relayTries++;
+                    if (_relayTries >= 12)
+                    {
+                        RelayFail(_relaySlot + "号没有设成出战");
+                        return;
+                    }
+
+                    _relayDelayUntilMs = now + 500;
+                    return;
+                }
+
                 _relayOkMsg = "已出战";
                 Tip("传递挑战：" + _relaySlot + "号已出战");
                 RelayEnter(9, "关闭仓库");
                 return;
             }
 
-            PetSplitSetStatus(owner, _relayTakenSlot, RelayPetBattle);
             RelayRetryOrFail(now, 7, _relaySlot + "号没有设成出战");
             return;
         }
@@ -1971,6 +1984,58 @@ public static partial class SeqChapterTestUi
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// 先把同号其它宠改成休息，再把 keepSlot 设成出战。
+    /// 这一拍发出一包就返回 false，调用方等下一拍再看。
+    /// </summary>
+    private static bool RelaySetBattleAndRestOthers(string uid, int keepSlot)
+    {
+        var pets = GetPetListByUid(uid);
+        if (pets == null)
+        {
+            return false;
+        }
+
+        var cap = pets.Count < 5 ? pets.Count : 5;
+        for (var i = 0; i < cap; i++)
+        {
+            if (i == keepSlot)
+            {
+                continue;
+            }
+
+            RelayPetSnap other;
+            if (!RelayReadSlot(uid, i, out other) || other.Status == PetStatusRest)
+            {
+                continue;
+            }
+
+            PetSplitSetStatus(uid, other.Slot, PetStatusRest);
+            WriteLog("relay rest other uid=" + TailUid(uid) + " slot=" + other.Slot
+                     + " keep=" + keepSlot);
+            return false;
+        }
+
+        RelayPetSnap pet;
+        if (!RelayReadSlot(uid, keepSlot, out pet))
+        {
+            return false;
+        }
+
+        if (pet.Status == RelayPetBattle)
+        {
+            return true;
+        }
+
+        if (!PetSplitSetStatus(uid, pet.Slot, RelayPetBattle))
+        {
+            return false;
+        }
+
+        WriteLog("relay battle uid=" + TailUid(uid) + " slot=" + pet.Slot);
+        return false;
     }
 
     private static bool RelayFindBattle(string uid, out RelayPetSnap pet)

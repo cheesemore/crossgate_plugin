@@ -14,6 +14,8 @@
 """
 from __future__ import annotations
 
+import base64
+import json
 import os
 import re
 import shutil
@@ -465,6 +467,8 @@ def build_exe(
         if name == "seqchapter_test_ui" and not self_use:
             _disable_dojo_roster_for_foolproof(seal_dst)
             _disable_dojo_roster_for_foolproof(tools_dst)
+            _bundle_dojo_roster_for_foolproof(seal_dst)
+            _bundle_dojo_roster_for_foolproof(tools_dst)
             _disable_halloween_drain_for_foolproof(seal_dst)
             _disable_halloween_drain_for_foolproof(tools_dst)
             _disable_private_scripts_for_foolproof(seal_dst)
@@ -865,6 +869,54 @@ def _disable_dojo_roster_for_foolproof(folder: Path) -> None:
     print(f"[OK] 傻瓜包已关闭百人记录 {cs}")
 
 
+def _developer_dojo_roster_path() -> Path:
+    return Path.home() / ".seqchapter_helper" / "dojo_roster.jsonl"
+
+
+def _load_developer_dojo_roster_b64() -> tuple[str, int]:
+    """发布机本机名册。缺层直接失败，避免傻瓜包带着空表出去。"""
+    path = _developer_dojo_roster_path()
+    if not path.is_file():
+        raise FileNotFoundError(f"发布机没有百人名册: {path}")
+    raw = path.read_bytes()
+    if raw.startswith(b"\xef\xbb\xbf"):
+        raw = raw[3:]
+    text = raw.decode("utf-8")
+    layers: set[int] = set()
+    units = 0
+    for line in text.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        row = json.loads(line)
+        if row.get("k") != "unit":
+            continue
+        units += 1
+        layer = int(row.get("layer") or 0)
+        if layer > 0:
+            layers.add(layer)
+    missing = [n for n in range(1, 101) if n not in layers]
+    if missing:
+        raise RuntimeError(f"百人名册缺层 {missing}，不发布: {path}")
+    if units < 100:
+        raise RuntimeError(f"百人名册单位过少 ({units})，不发布: {path}")
+    return base64.b64encode(raw).decode("ascii"), len(layers)
+
+
+def _bundle_dojo_roster_for_foolproof(folder: Path) -> None:
+    """把发布机名册写进包内源码。玩家打补丁后对层只用这份，不读自己的 dojo_roster.jsonl。"""
+    cs = folder / "DojoRosterRecord.cs"
+    if not cs.is_file():
+        raise FileNotFoundError(f"傻瓜包缺少 {cs}")
+    text = cs.read_text(encoding="utf-8")
+    old = 'private const string BundledDojoRosterBase64 = "";'
+    if old not in text:
+        raise RuntimeError("DojoRosterRecord.cs 缺少空的 BundledDojoRosterBase64，无法写入名册")
+    payload, layer_count = _load_developer_dojo_roster_b64()
+    cs.write_text(text.replace(old, f'private const string BundledDojoRosterBase64 = "{payload}";', 1), encoding="utf-8")
+    print(f"[OK] 傻瓜包已写入随包名册 {layer_count} 层 {cs}")
+
+
 def _disable_halloween_drain_for_foolproof(folder: Path) -> None:
     """融合版、高阶版默认关闭万圣战栗抽蓝。只改包内副本，不动仓库源码。自用版不调用。"""
     cs = folder / "SeqChapterHalloween.cs"
@@ -909,6 +961,10 @@ def _disable_private_scripts_for_foolproof(folder: Path) -> None:
         (
             "private const bool EnablePrivateCrystalElement = true;",
             "private const bool EnablePrivateCrystalElement = false;",
+        ),
+        (
+            "private const bool EnablePrivatePeakMatch = true;",
+            "private const bool EnablePrivatePeakMatch = false;",
         ),
     ]
     for old, new in replacements:
@@ -1027,6 +1083,33 @@ def _python_dll_name(folder: Path) -> str | None:
     return any_dll[0].name if any_dll else None
 
 
+def _assert_bundled_dojo_roster(folder: Path, app_name: str) -> None:
+    """融合版、高阶版必须带上发布机名册。自用版保持空串，继续读本机文件。"""
+    copies = [
+        folder / "patcher" / "seqchapter_test_ui" / "DojoRosterRecord.cs",
+        folder / "tools" / "seqchapter_test_ui" / "DojoRosterRecord.cs",
+    ]
+    self_use = app_name == SELF_USE_APP_NAME
+    empty = 'private const string BundledDojoRosterBase64 = "";'
+    for cs in copies:
+        if not cs.is_file():
+            raise RuntimeError(f"发布目录缺少 {cs}")
+        text = cs.read_text(encoding="utf-8")
+        if self_use:
+            if empty not in text or "EnableDojoRosterRecord = false" in text:
+                raise RuntimeError(f"{app_name} 不应改名册: {cs}")
+            continue
+        if empty in text or "EnableDojoRosterRecord = false" not in text:
+            raise RuntimeError(f"{app_name} 未写入随包名册: {cs}")
+        matched = re.search(r'BundledDojoRosterBase64 = "([A-Za-z0-9+/=]{1000,})"', text)
+        if not matched:
+            raise RuntimeError(f"{app_name} 随包名册内容不对: {cs}")
+    if self_use:
+        print(f"[VERIFY] {app_name} 名册=本机")
+    else:
+        print(f"[VERIFY] {app_name} 名册=随包")
+
+
 def verify_pack(folder: Path, zip_path: Path, app_name: str = APP_NAME) -> None:
     """打包后硬校验：缺运行时/引擎/源码任一关键文件则失败，避免发出残包。"""
     py_dll = _python_dll_name(folder)
@@ -1100,6 +1183,7 @@ def verify_pack(folder: Path, zip_path: Path, app_name: str = APP_NAME) -> None:
     _assert_single_to_aoe_pack(folder, app_name)
     _assert_baptism_pack(folder, app_name)
     _assert_relic_new_pack(folder, app_name)
+    _assert_bundled_dojo_roster(folder, app_name)
     print(
         f"[VERIFY] 目录与 ZIP 均含 {py_dll}（{py_size:,} 字节）"
         "、引擎、ref_stubs 与外置 DLL 源码，可独立打补丁"

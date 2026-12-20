@@ -305,7 +305,8 @@ public static partial class SeqChapterTestUi
     private const bool EnablePrivateCrystalChallenge = true;
     /// <summary>FramCrystalLevelConfig：DungeonId 101 = 水晶之地，Id 与难度相同（2 = 60 级，7 = 110 级）。</summary>
     private const int CrystalChallengeDungeonId = 101;
-    /// <summary>可见切页第 3 个是宝石。Tab2 水晶、Tab3 声望（102）、Tab4 宝石。OnValueChangeTab4 发获取数据，DungeonId=103。</summary>
+    /// <summary>可见切页：Tab2 水晶（101）、Tab3 声望之城（102）、Tab4 宝石圣域（103）。后两页要打开后再切。</summary>
+    private const int FameChallengeDungeonId = 102;
     private const int GemChallengeDungeonId = 103;
     private const int CrystalChallengeDefaultDifficulty = 2;
     private const int CrystalChallengeDifficultyMax = 7;
@@ -356,11 +357,14 @@ public static partial class SeqChapterTestUi
     private static int _crystalChallengeWins;
     /// <summary>大于 1 表示中控拉起。胜场不再封顶，次数用完才停。战败不计入。</summary>
     private static int _crystalChallengeMaxWins = 1;
-    /// <summary>中控传递挑战拉起的水晶或宝石。停止传递时一并停下。</summary>
+    /// <summary>中控传递挑战拉起的水晶、声望或宝石。停止传递时一并停下。</summary>
     private static bool _crystalChallengeRelayOwned;
-    /// <summary>true 时打宝石圣域：打开挑战等 1 秒，切可见第 3 页（Tab4），再等 1 秒。</summary>
-    private static bool _crystalChallengeGem;
-    /// <summary>宝石圣域界面步骤。0=等切页，1=已切页再等，2=可以读次数。</summary>
+    /// <summary>0 水晶之地。1 声望之城、2 宝石圣域：打开挑战等 1 秒再切页。</summary>
+    private const int CrystalPlaceCrystal = 0;
+    private const int CrystalPlaceFame = 1;
+    private const int CrystalPlaceGem = 2;
+    private static int _crystalChallengePlace;
+    /// <summary>切页步骤。0=等切页，1=已切页再等，2=可以读次数。</summary>
     private static int _crystalUiStep;
     private static long _crystalChallengeSinceMs;
     private static bool _crystalChallengePrevInBattle;
@@ -1340,6 +1344,8 @@ public static partial class SeqChapterTestUi
     private const bool EnablePrivateNinjaJob = true;
     /// <summary>私有脚本。改水晶元素。本机 true；发傻瓜包时改为 false，不进包。</summary>
     private const bool EnablePrivateCrystalElement = true;
+    /// <summary>私有脚本。自动匹配巅峰赛。本机 true；发傻瓜包时改为 false，不进包。</summary>
+    private const bool EnablePrivatePeakMatch = true;
     /// <summary>慎用。傻瓜包也保留。</summary>
     private const bool EnablePrivateNinjaPoint = true;
     /// <summary>慎用。傻瓜包也保留。</summary>
@@ -2241,9 +2247,15 @@ public static partial class SeqChapterTestUi
     private static readonly List<SuperAiPlannedCmd> _superAiPlannedCmds = new List<SuperAiPlannedCmd>();
     private const int SuperAiPetAttackSkillId = 73;
     private const int SuperAiBattleItemMinType = 23;
-    /// <summary>仅高压可丢瓶：人70%/宠50%（普通百人100，噩梦89/90/97–100）。</summary>
+    /// <summary>高压层需瓶：人70%/宠50%（普通百人100，噩梦89/90/97–100）。此档咒术只丢瓶。</summary>
     private const float SuperAiPotionHpHighPlayer = 0.70f;
     private const float SuperAiPotionHpHighPet = 0.50f;
+    /// <summary>普通百人非100：人40%/宠20%。</summary>
+    private const float SuperAiPotionHpDojoNormalPlayer = 0.40f;
+    private const float SuperAiPotionHpDojoNormalPet = 0.20f;
+    /// <summary>噩梦非高压层：人50%/宠30%。</summary>
+    private const float SuperAiPotionHpDojoHellPlayer = 0.50f;
+    private const float SuperAiPotionHpDojoHellPet = 0.30f;
     private const int SuperAiPotionLowMpPriority = 100;
     private const int SuperAiJobPriest = 60;
     private const int SuperAiJobSorcerer = 80;
@@ -2251,9 +2263,24 @@ public static partial class SeqChapterTestUi
     private const int SuperAiWizardRcvPreferCount = 5;
 
     private const string SuperAiPotionNamePrefix = "生命力回复药";
-    /// <summary>生命力回复药400/500/600/800/1000。</summary>
-    private static readonly int[] SuperAiHpPotionItemIds = { 15611, 15612, 15613, 15614, 15615 };
-    private static readonly int[] SuperAiHpPotionPowers = { 400, 500, 600, 800, 1000 };
+    /// <summary>生命力回复药 100–1000。15606 起，不含 10–75 和 1500。</summary>
+    private static readonly int[] SuperAiHpPotionItemIds =
+    {
+        15606, 15607, 15608, 15609, 15610, 15611, 15612, 15613, 15614, 15615,
+    };
+    private static readonly int[] SuperAiHpPotionPowers =
+    {
+        100, 150, 200, 250, 300, 400, 500, 600, 800, 1000,
+    };
+    /// <summary>超银取药优先序：先 600，再更大，最后才用更小的。</summary>
+    private static readonly int[] SuperAiHpPotionPullPowers =
+    {
+        600, 800, 1000, 500, 400, 300, 250, 200, 150, 100,
+    };
+    private const int SuperAiPotionFloorPower = 600;
+    private const int SuperAiPlayerRecAssume = 250;
+    private const int SuperAiPetRecAssume = 200;
+    private const int SuperAiSorcererBankTakeNum = 20;
 
     /// <summary>备战准备：已扫过背包+账号银行库存。</summary>
     private static bool _superAiPrepReady;
@@ -2364,6 +2391,13 @@ public static partial class SeqChapterTestUi
     private static long _superAiBankPullWaitMs;
     private static bool _superAiBankPullWhTabDone;
     private static long _superAiBankPullLastWhOpenMs;
+    private static int _superAiBankPullNum = 1;
+    private static int _superAiBankPullItemId;
+    /// <summary>这场超银已经没有血瓶，后面的回合不再取。</summary>
+    private static int _superAiPotionBankDryBattle = -1;
+    private static int _superAiPotionPullMarkBattle = -1;
+    private static int _superAiPotionPullMarkTurn = -1;
+    private static readonly HashSet<string> _superAiPotionPullMarkUids = new HashSet<string>();
 
     /// <summary>MaxHp &lt; 此值 → 杂兵（场内分档用；是否接管看战斗类型）。</summary>
     private const int SuperAiTrashMaxHp = 3000;
@@ -2992,6 +3026,7 @@ public static partial class SeqChapterTestUi
             TickDojoRun();
             TickDojoHell();
             TickBrawlSign();
+            TickPeakMatch();
             TickMoneyFarm();
             TickSaveGold();
             TickBaptismReady();
@@ -3029,6 +3064,7 @@ public static partial class SeqChapterTestUi
             TickBattleRoundTimeoutLog();
             TickBattleAssist();
             TickPvpAutoHold();
+            TickAipkAutoBattleOnEnter();
         }
         catch (Exception ex)
         {
@@ -12852,6 +12888,16 @@ public static partial class SeqChapterTestUi
         BindButton(repeatBtn, repeatImg, ToggleRepeatChoice);
         y -= 44f;
 
+        var attrBtn = CreateUiChild(_bodyRoot, "TeamAttr", rtType);
+        SetAnchoredTop(RequireRect(attrBtn, "tab"), -150f, y, 200f, 36f);
+        var attrImg = AddComp(attrBtn, "UnityEngine.UI.Image");
+        SetColor(attrImg, 0.20f, 0.38f, 0.48f, 1f);
+        var attrLab = CreateUiChild(attrBtn, "L", rtType);
+        StretchFull(RequireRect(attrLab, "tal"));
+        SetText(AddText(attrLab), "获取队伍属性", 14);
+        BindButton(attrBtn, attrImg, DumpTeamAttrs);
+        y -= 44f;
+
         if (_repeatChoiceOn && _repeatChoiceNames.Count > 0)
         {
             var cap = CreateUiChild(_bodyRoot, "RepeatCap", rtType);
@@ -14396,8 +14442,21 @@ public static partial class SeqChapterTestUi
         BindButton(illusionAiBtn, illusionAiImg, ToggleSuperAiIllusionMode);
 
         y -= 40f;
+        var pkBtn = CreateUiChild(_bodyRoot, "SuperAiPkMode", rtType);
+        SetAnchoredTop(RequireRect(pkBtn, "saipk"), -180f, y, 172f, 32f);
+        var pkImg = AddComp(pkBtn, "UnityEngine.UI.Image");
+        SetColor(pkImg,
+            _superAiPkMode ? 0.42f : 0.22f,
+            _superAiPkMode ? 0.16f : 0.22f,
+            _superAiPkMode ? 0.16f : 0.18f, 1f);
+        var pkLab = CreateUiChild(pkBtn, "L", rtType);
+        StretchFull(RequireRect(pkLab, "saipkl"));
+        SetText(AddText(pkLab), (_superAiPkMode ? "● " : "○ ") + "AIPK", 13);
+        BindButton(pkBtn, pkImg, ToggleSuperAiPkMode);
+
+        y -= 40f;
         _superAiBattleRoot = CreateUiChild(_bodyRoot, "SuperAiHintHelp", rtType);
-        SetAnchoredTop(RequireRect(_superAiBattleRoot, "saib"), 0f, y, 540f, 160f);
+        SetAnchoredTop(RequireRect(_superAiBattleRoot, "saib"), 0f, y, 540f, 120f);
         SetColor(AddComp(_superAiBattleRoot, "UnityEngine.UI.Image"), 0.08f, 0.1f, 0.14f, 0.75f);
         var tip = CreateUiChild(_superAiBattleRoot, "Tip", rtType);
         StretchFull(RequireRect(tip, "tip"));
@@ -14405,6 +14464,21 @@ public static partial class SeqChapterTestUi
         try { SetProp(tx, "alignment", EnumValue("UnityEngine.TextAnchor", "UpperLeft", 0)); } catch { }
         _superAiStatusText = tx;
         SetText(tx, FormatSuperAiStatus(), 13);
+
+        y -= 128f;
+        var logBtn = CreateUiChild(_bodyRoot, "AiRoundLog", rtType);
+        SetAnchoredTop(RequireRect(logBtn, "airl"), 0f, y, 540f, 32f);
+        var logImg = AddComp(logBtn, "UnityEngine.UI.Image");
+        SetColor(logImg,
+            _aiRoundLogOn ? 0.16f : 0.22f,
+            _aiRoundLogOn ? 0.34f : 0.22f,
+            _aiRoundLogOn ? 0.42f : 0.18f, 1f);
+        var logLab = CreateUiChild(logBtn, "L", rtType);
+        StretchFull(RequireRect(logLab, "airll"));
+        SetText(AddText(logLab),
+            _aiRoundLogOn ? "● 回合指令日志（开）" : "○ 回合指令日志（关）",
+            13);
+        BindButton(logBtn, logImg, ToggleAiRoundLog);
         WriteLog("BuildSuperAiBody done");
     }
 
@@ -14729,12 +14803,12 @@ public static partial class SeqChapterTestUi
         {
             var prep = _superAiPrepReady
                 ? ("备战:已完成\n" + (_superAiPrepNote.Length > 0 ? _superAiPrepNote + "\n" : ""))
-                : (_superAiPrepActive ? ("备战中: " + _superAiPrepNote + "\n") : "备战:未跑（空包取银需先备战）\n");
+                : (_superAiPrepActive ? ("备战中: " + _superAiPrepNote + "\n") : "备战:未跑（百人战斗中咒术空包取20瓶，用完还能再取；超银没有则本场停止）\n");
             return "AI战斗：关闭\n"
                    + prep
-                   + "仅「常规」可开。血瓶：仅普通100与噩梦89/90/97–100（人70%/宠50%）；其余层与非百人不丢瓶。\n"
+                   + "仅「常规」可开。高压层丢瓶（人70%/宠50%）。其它层咒术蓝过半用补血魔法，否则按该层血线丢瓶。\n"
                    + "攻击类仍由 VIP 选技能，目标改到集火；治疗/气绝回复走 VIP 自己的目标。\n"
-                   + "AI百人、AI魔物、AI魔域可与 AI战斗同时开。AI魔域先不改集火。魔物遗迹不丢血瓶。";
+                   + "AI百人、AI魔物、AI魔域、AIPK 同时只能开一个。AIPK 只接管 PVP。";
         }
 
         var prepLine = _superAiPrepReady ? "备战✓" : (_superAiPrepActive ? "备战中" : "备战未跑");
@@ -14742,8 +14816,10 @@ public static partial class SeqChapterTestUi
         var dojoLine = _superAiDojoMode ? "AI百人·开" : "AI百人·关";
         var relicLine = _superAiRelicMode ? "AI魔物遗迹·开" : "AI魔物遗迹·关";
         var illusionLine = _superAiIllusionMode ? "AI魔域·开" : "AI魔域·关";
+        var pkLine = _superAiPkMode ? "AIPK·开" : "AIPK·关";
         return "AI战斗：运行中\n模式: " + ModeLabel(_battleMode)
                + " · " + prepLine + " · " + atkLine + " · " + dojoLine + " · " + relicLine + " · " + illusionLine
+               + " · " + pkLine
                + " · " + FormatSuperAiHandoffShort() + "\n"
                + (_superAiPotionPlanNote.Length > 0 ? _superAiPotionPlanNote + "\n" : "")
                + (_superAiLastSimLine.Length > 0 ? _superAiLastSimLine : "等待进入战斗…");
@@ -14769,6 +14845,14 @@ public static partial class SeqChapterTestUi
             WriteLog("AI百人关闭 AI魔域");
         }
 
+        if (_superAiPkMode)
+        {
+            _superAiPkMode = false;
+            ClearSuperAiPkRound();
+            closed.Add("AIPK");
+            WriteLog("AI百人关闭 AIPK");
+        }
+
         return closed.Count == 0 ? "" : "，已关闭" + string.Join("、", closed.ToArray());
     }
 
@@ -14787,6 +14871,14 @@ public static partial class SeqChapterTestUi
             _superAiIllusionMode = false;
             closed.Add("AI魔域");
             WriteLog("AI魔物关闭 AI魔域");
+        }
+
+        if (_superAiPkMode)
+        {
+            _superAiPkMode = false;
+            ClearSuperAiPkRound();
+            closed.Add("AIPK");
+            WriteLog("AI魔物关闭 AIPK");
         }
 
         return closed.Count == 0 ? "" : "，已关闭" + string.Join("、", closed.ToArray());
@@ -14809,6 +14901,14 @@ public static partial class SeqChapterTestUi
             _superAiRelicBossIdx = -1;
             closed.Add("AI魔物");
             WriteLog("AI魔域关闭 AI魔物");
+        }
+
+        if (_superAiPkMode)
+        {
+            _superAiPkMode = false;
+            ClearSuperAiPkRound();
+            closed.Add("AIPK");
+            WriteLog("AI魔域关闭 AIPK");
         }
 
         return closed.Count == 0 ? "" : "，已关闭" + string.Join("、", closed.ToArray());
@@ -14961,6 +15061,7 @@ public static partial class SeqChapterTestUi
         ClearAllBattleFocusTags();
         ResetSuperAiBattleClassify();
         HideSuperAiHintOverlay();
+        HideAiRoundLogPanel();
         try { RefreshTitleFromFeature(); } catch { }
         WriteLog("SuperAI stop: " + reason);
         Tip("AI战斗已关闭");
@@ -14990,6 +15091,7 @@ public static partial class SeqChapterTestUi
         _superAiEnemyRoleByIdx.Clear();
         _superAiStartEnemyNames.Clear();
         ClearSuperAiVipFocusAnchor();
+        ClearSuperAiPkRound();
     }
 
     /// <summary>首领战标题：普通「AI战斗」；特殊「AI战斗-{后缀}」；菲尔尼带阶段。</summary>
@@ -14998,6 +15100,11 @@ public static partial class SeqChapterTestUi
         if (_superAiTakeoverFailed)
         {
             return "AI战斗 接管失败";
+        }
+
+        if (SuperAiPkBattleTypeNow())
+        {
+            return "AIPK接管";
         }
 
         if (_superAiDojoMode)
@@ -15143,6 +15250,31 @@ public static partial class SeqChapterTestUi
     /// </summary>
     private static void SyncSuperAiVipFocusAnchor()
     {
+        if (SuperAiPkTakingOver())
+        {
+            RefreshSuperAiPkOrder();
+            int pkIdx;
+            string pkName;
+            if (!TryPkFirstFocus(out pkIdx, out pkName))
+            {
+                ClearSuperAiVipFocusAnchor();
+                return;
+            }
+
+            TrySetAiBattleTargetIndex(pkIdx);
+            TrySetOfficialFocusFireIndex(-1);
+            ApplySuperAiFocusTag(pkIdx);
+            if (pkIdx != _superAiLastFocusAnchorIdx
+                || !string.Equals(_superAiLastFocusAnchorName, pkName ?? "", StringComparison.Ordinal))
+            {
+                _superAiLastFocusAnchorIdx = pkIdx;
+                _superAiLastFocusAnchorName = pkName ?? "";
+                WriteLog("SuperAI focus target=" + pkIdx + " [AIPK] " + _superAiLastFocusAnchorName);
+            }
+
+            return;
+        }
+
         // 金银角 / 声望 / 牛鬼 / AI百人优先名单命中：强制写锚点；其它仍受「重写攻防序」约束
         int idx = -1;
         string name = "";
@@ -16268,6 +16400,7 @@ public static partial class SeqChapterTestUi
         }
 
         EnsureSuperAiHintOverlay();
+        RefreshAiRoundLogPanel();
 
         var inBattle = Convert.ToBoolean(GetStaticMember("BattleDataHolder", "IsInBattle") ?? false);
         if (!inBattle)
@@ -16292,6 +16425,11 @@ public static partial class SeqChapterTestUi
             }
 
             ClearSuperAiVipFocusAnchor();
+            ClearSuperAiPkRound();
+            _superAiPotionBankDryBattle = -1;
+            _superAiPotionPullMarkBattle = -1;
+            _superAiPotionPullMarkTurn = -1;
+            _superAiPotionPullMarkUids.Clear();
             RefreshSuperAiHintOverlay("等待进入战斗…");
             return;
         }
@@ -16300,6 +16438,7 @@ public static partial class SeqChapterTestUi
         var now = NowMs();
         if (battleIndex != _superAiWaitBattleIndex)
         {
+            AiRoundLogBeginBattle(battleIndex);
             _superAiWaitBattleIndex = battleIndex;
             _superAiLastHintKey = "";
             _superAiClassifiedBattleIndex = -1;
@@ -16367,6 +16506,8 @@ public static partial class SeqChapterTestUi
             }
         }
 
+        TryPullEmptySorcererPotions();
+
         var turn = GetSuperAiBattleTurn();
         var acct = Convert.ToString(GetStaticMember("BattleDataHolder", "CurrentAccount") ?? "") ?? "";
         var cmdRunning = false;
@@ -16393,6 +16534,8 @@ public static partial class SeqChapterTestUi
             {
                 ApplySuperAiEnemyRolesToUnits();
             }
+
+            AiRoundLogNoteTakeover();
 
             var prevFocusIdx = _superAiLastFocusAnchorIdx;
             var prevFocusName = _superAiLastFocusAnchorName ?? "";
@@ -16421,15 +16564,19 @@ public static partial class SeqChapterTestUi
         _superAiLastHintKey = key;
         _superAiHintTurn = turn;
         var board = FormatSuperAiHintBoard(turn);
-        if (!_superAiIsBossBattle)
-        {
-            _superAiLastSimLine = "非首领战 · 不接管";
-        }
-        else
+        if (SuperAiPkTakingOver() || _superAiIsBossBattle)
         {
             var anchor = FormatSuperAiFocusAnchorShort();
             var handoff = FormatSuperAiHandoffShort();
             _superAiLastSimLine = FormatSuperAiBattleTitle() + " " + anchor + " · 第" + (turn + 1) + "回合 · " + handoff;
+            if (SuperAiPkTakingOver())
+            {
+                _superAiLastSimLine = _superAiLastSimLine + " · " + FormatSuperAiPkOrderLine();
+            }
+        }
+        else
+        {
+            _superAiLastSimLine = "非首领战 · 不接管";
         }
 
         RefreshSuperAiHintOverlay(board);
@@ -16551,11 +16698,20 @@ public static partial class SeqChapterTestUi
     private static string FormatSuperAiHintBoard(int turn)
     {
         var sb = new StringBuilder();
-        if (!_superAiIsBossBattle)
+        if (!_superAiIsBossBattle && !SuperAiPkTakingOver())
         {
             sb.Append("非首领战（battleModeFlag=").Append(GetSuperAiBattleModeFlag())
               .Append("/").Append(FormatSuperAiBattleType(GetSuperAiBattleModeFlag()))
               .Append("，非 BOSS/LASTBOSS）· 不接管");
+            return sb.ToString();
+        }
+
+        if (SuperAiPkTakingOver())
+        {
+            sb.Append("第").Append(turn + 1).Append("回合 · AIPK接管 · ")
+              .Append(FormatSuperAiPkOrderLine());
+            sb.AppendLine();
+            AppendSuperAiRoleSummary(sb);
             return sb.ToString();
         }
 
@@ -16900,6 +17056,10 @@ public static partial class SeqChapterTestUi
         if (_superAiActive)
         {
             SyncSuperAiVipFocusAnchor();
+            if (TrySuperAiPkPlayerForce("PlayerAuto2"))
+            {
+                return true;
+            }
         }
 
         return false;
@@ -16914,6 +17074,11 @@ public static partial class SeqChapterTestUi
         if (_superAiActive)
         {
             SyncSuperAiVipFocusAnchor();
+            if (SuperAiPkTakingOver())
+            {
+                return TrySuperAiPkPetForce();
+            }
+
             if (_superAiIllusionMode)
             {
                 return false;
@@ -17000,17 +17165,23 @@ public static partial class SeqChapterTestUi
                             if (SendSuperAiBattleCmd(bm, uid, forceStr))
                             {
                                 WriteLog("SuperAI HOOK pet " + forceStr + " · " + forceLabel);
+                                NoteAiRoundDecision("宠", true, forceLabel, "宠强制代发");
                                 return true;
                             }
 
                             WriteLog("SuperAI HOOK pet FAIL " + forceStr);
+                            NoteAiRoundDecision("宠", false, forceLabel, "发包失败");
                         }
-                        else if (IsSuperAiQiankunPetMode() || IsSuperAiDojoComboExPetLayer())
+                        else
                         {
-                            WriteLog("SuperAI pet force empty "
-                                     + (player.Name ?? "?") + " pet=" + (pet.Name ?? "?")
-                                     + "#" + pet.Idx
-                                     + " dojoComboEx=" + IsSuperAiDojoComboExPetLayer());
+                            NoteAiRoundDecision("宠", false, "", "宠没有要代发的技能，交给自动或VIP");
+                            if (IsSuperAiQiankunPetMode() || IsSuperAiDojoComboExPetLayer())
+                            {
+                                WriteLog("SuperAI pet force empty "
+                                         + (player.Name ?? "?") + " pet=" + (pet.Name ?? "?")
+                                         + "#" + pet.Idx
+                                         + " dojoComboEx=" + IsSuperAiDojoComboExPetLayer());
+                            }
                         }
                     }
                     else if (IsSuperAiQiankunPetMode() || IsSuperAiDojoComboExPetLayer())
@@ -17060,8 +17231,31 @@ public static partial class SeqChapterTestUi
                 return false;
             }
 
+            if (SuperAiPkTakingOver())
+            {
+                return TrySuperAiPkPlayerForce(tag);
+            }
+
+            var reviveStr = "";
+            var reviveLabel = "";
+            if (TryBuildSuperAiDojoReviveCmd(player, out reviveStr, out reviveLabel))
+            {
+                var bmRevive = GetManagerInstance("BattleManager");
+                var uidRevive = Convert.ToString(GetStaticMember("BattleDataHolder", "CurrentAccount") ?? "") ?? "";
+                if (SendSuperAiBattleCmd(bmRevive, uidRevive, reviveStr))
+                {
+                    WriteLog("SuperAI HOOK player " + tag + " " + reviveStr + " · " + reviveLabel);
+                    NoteAiRoundDecision("人物", true, reviveLabel, "强制气绝回复");
+                    ArmSuperAiNoPetSecondFocus();
+                    return true;
+                }
+
+                WriteLog("SuperAI HOOK player FAIL " + tag + " " + reviveStr);
+            }
+
             if ((_superAiRelicMode && !_superAiDojoMode) || _superAiChongyangMode || _superAiHalloweenMode)
             {
+                NoteAiRoundDecision("人物", false, "", "这套战斗人物不代发");
                 return false;
             }
 
@@ -17079,6 +17273,7 @@ public static partial class SeqChapterTestUi
                         if (SendSuperAiBattleCmd(bmIllusion, uidIllusion, potionStr))
                         {
                             WriteLog("SuperAI HOOK player " + tag + " " + potionStr + " · " + potionLabel);
+                            NoteAiRoundDecision("人物", true, potionLabel, "魔域有祈祷，咒术丢血瓶");
                             ArmSuperAiNoPetSecondFocus();
                             return true;
                         }
@@ -17087,6 +17282,7 @@ public static partial class SeqChapterTestUi
                     }
                 }
 
+                NoteAiRoundDecision("人物", false, "", "魔域人物交给自动或VIP");
                 return false;
             }
 
@@ -17101,6 +17297,7 @@ public static partial class SeqChapterTestUi
                     if (SendSuperAiBattleCmd(bmDojo, uidDojo, dojoHealStr))
                     {
                         WriteLog("SuperAI HOOK player " + tag + " " + dojoHealStr + " · " + dojoHealLabel);
+                        NoteAiRoundDecision("人物", true, dojoHealLabel, "百人这层传教强制超强补血");
                         ArmSuperAiNoPetSecondFocus();
                         return true;
                     }
@@ -17108,6 +17305,7 @@ public static partial class SeqChapterTestUi
                     WriteLog("SuperAI HOOK player FAIL " + tag + " " + dojoHealStr);
                 }
 
+                NoteAiRoundDecision("人物", false, "", "超强补血放不出，交给自动");
                 return false;
             }
 
@@ -17122,6 +17320,7 @@ public static partial class SeqChapterTestUi
             {
                 WriteLog("goldsilver priest → 智能战斗 " + (player.Name ?? "?")
                          + "#" + player.Idx);
+                NoteAiRoundDecision("人物", false, "", "金银角传教交给智能战斗");
                 return false;
             }
 
@@ -17146,6 +17345,7 @@ public static partial class SeqChapterTestUi
 
             if (!built)
             {
+                NoteAiRoundDecision("人物", false, "", "没有要代发的技能，交给" + FormatSuperAiHandoffShort());
                 return false;
             }
 
@@ -17154,6 +17354,7 @@ public static partial class SeqChapterTestUi
             if (!SendSuperAiBattleCmd(bm, uid, forceStr))
             {
                 WriteLog("SuperAI HOOK player FAIL " + tag + " " + forceStr);
+                NoteAiRoundDecision("人物", false, forceLabel, "发包失败");
                 return false;
             }
 
@@ -17172,6 +17373,7 @@ public static partial class SeqChapterTestUi
             }
 
             WriteLog("SuperAI HOOK player " + tag + " " + forceStr + " · " + forceLabel);
+            NoteAiRoundDecision("人物", true, forceLabel, "强制代发");
             ArmSuperAiNoPetSecondFocus();
             return true;
         }
@@ -17223,7 +17425,7 @@ public static partial class SeqChapterTestUi
             ApplySuperAiEnemyRolesToUnits();
         }
 
-        if (!_superAiIsBossBattle)
+        if (!_superAiIsBossBattle && !SuperAiPkTakingOver())
         {
             return false;
         }
@@ -17302,6 +17504,11 @@ public static partial class SeqChapterTestUi
         }
 
         if (GetBattleModeFlagInt() != 2)
+        {
+            return;
+        }
+
+        if (PkAutoBattleDelayPending())
         {
             return;
         }
@@ -18132,10 +18339,17 @@ public static partial class SeqChapterTestUi
             false);
 
         var playerActor = "人 " + (player.Name ?? "?");
+        var forceStr = "";
+        var forceLabel = "";
         if (player.Unable)
         {
             AddSuperAiPlannedCmd(playerActor, "", "无法行动·交给自动", false);
             player.Suggest = "auto";
+        }
+        else if (TryBuildSuperAiDojoReviveCmd(player, out forceStr, out forceLabel))
+        {
+            AddSuperAiPlannedCmd(playerActor, forceStr, "强制·" + forceLabel, true);
+            player.Suggest = forceStr;
         }
         else if ((_superAiRelicMode && !_superAiDojoMode) || _superAiChongyangMode || _superAiHalloweenMode)
         {
@@ -18151,8 +18365,6 @@ public static partial class SeqChapterTestUi
         }
         else
         {
-            string forceStr;
-            string forceLabel;
             if (IsSuperAiPriestJob(player) && SuperAiDojoPriestForcesSuperHeal()
                 && TryBuildSuperAiDojoPriestSuperHealCmd(player, out forceStr, out forceLabel))
             {
@@ -20083,7 +20295,7 @@ public static partial class SeqChapterTestUi
         return TryBuildSuperAiBullGhostPriestHealCmd(player, out str, out label);
     }
 
-    /// <summary>百人：有祈祷时，能放气绝回复的咒术按站位一人拉一个倒地友方。优先于血瓶。</summary>
+    /// <summary>有祈祷时，能放气绝回复的咒术按站位一人拉一个倒地友方。不限百人，优先于血瓶和补血。</summary>
     private static void EnsureSuperAiDojoRevivePlan()
     {
         var battle = Convert.ToInt32(GetStaticMember("BattleDataHolder", "BattleIndex") ?? -1);
@@ -20093,13 +20305,15 @@ public static partial class SeqChapterTestUi
             return;
         }
 
+        if (!SuperAiBattleHasPrayerField())
+        {
+            _superAiDojoReviveByGiver.Clear();
+            return;
+        }
+
         _superAiDojoRevivePlanBattle = battle;
         _superAiDojoRevivePlanTurn = turn;
         _superAiDojoReviveByGiver.Clear();
-        if (!_superAiDojoMode || !SuperAiBattleHasPrayerField())
-        {
-            return;
-        }
 
         var dead = new List<SuperAiUnitSnap>();
         var givers = new List<SuperAiUnitSnap>();
@@ -20167,7 +20381,7 @@ public static partial class SeqChapterTestUi
     {
         str = "";
         label = "";
-        if (!_superAiDojoMode || player.Unable || string.IsNullOrEmpty(player.Uid)
+        if (player.Unable || string.IsNullOrEmpty(player.Uid)
             || !IsSuperAiSorcererJob(player) || !SuperAiBattleHasPrayerField())
         {
             return false;
@@ -22740,10 +22954,16 @@ public static partial class SeqChapterTestUi
             // 自己不是本回合规划的丢药者
             if (ScanSuperAiHpPotions(player.Uid).Count == 0
                 && !SuperAiSorcererCanHealInsteadOfPotion(player)
-                && _superAiPrepReady && SuperAiPrepBankHasAny(player.Uid)
                 && SuperAiAnyAllyNeedsPotion())
             {
-                TryQueueSuperAiPotionBankPull(player.Uid);
+                if (IsSuperAiSorcererJob(player))
+                {
+                    TryPullEmptySorcererPotions();
+                }
+                else if (_superAiPrepReady && SuperAiPrepBankHasAny(player.Uid))
+                {
+                    TryQueueSuperAiPotionBankPull(player.Uid, 1);
+                }
             }
 
             return false;
@@ -22764,19 +22984,80 @@ public static partial class SeqChapterTestUi
         var pots = ScanSuperAiHpPotions(player.Uid);
         if (pots.Count == 0)
         {
-            if (_superAiPrepReady && SuperAiPrepBankHasAny(player.Uid))
+            if (IsSuperAiSorcererJob(player))
             {
-                TryQueueSuperAiPotionBankPull(player.Uid);
+                TryPullEmptySorcererPotions();
+            }
+            else if (_superAiPrepReady && SuperAiPrepBankHasAny(player.Uid))
+            {
+                TryQueueSuperAiPotionBankPull(player.Uid, 1);
                 WriteLog("SuperAI potion assigned but bag=0 → bank pull uid=" + player.Uid);
             }
 
             return false;
         }
 
-        var rec = Math.Max(1, target.Rec);
+        var assumed = target.Rec <= 0;
+        var rec = SuperAiPotionRecovery(target);
         var missing = Math.Max(1, target.MaxHp - target.Hp);
-        var best = -1;
-        var bestScore = int.MaxValue;
+        var best = PickSuperAiPotionIndex(pots, rec, missing);
+        if (best < 0 || best >= pots.Count)
+        {
+            return false;
+        }
+
+        var pot = pots[best];
+        var heal = SuperAiPotionHeal(pot.Power, rec);
+        str = "I|" + SuperAiHex(pot.BagIndex) + "|" + SuperAiHex(target.Idx);
+        label = (target.Idx == player.Idx ? "对自己用 " : "投给" + (target.Name ?? "?") + " ")
+                + (pot.Name ?? "血瓶");
+        WriteLog("SuperAI potion pick power=" + pot.Power
+                 + " heal=" + heal
+                 + " miss=" + missing
+                 + " rec=" + rec
+                 + (assumed ? (target.IsPlayer ? " 人回复按250" : " 宠回复按200") : "")
+                 + " bag=" + pot.BagIndex
+                 + " →#" + target.Idx);
+        return true;
+    }
+
+    /// <summary>读不到回复时，人按 250、宠按 200。</summary>
+    private static int SuperAiPotionRecovery(SuperAiUnitSnap target)
+    {
+        if (target.Rec > 0)
+        {
+            return target.Rec;
+        }
+
+        return target.IsPlayer ? SuperAiPlayerRecAssume : SuperAiPetRecAssume;
+    }
+
+    private static int SuperAiPotionHeal(int power, int rec)
+    {
+        if (power <= 0 || rec <= 0)
+        {
+            return 0;
+        }
+
+        return (int)((long)power * rec / 100L);
+    }
+
+    /// <summary>
+    /// 能盖过缺口的瓶里，有 600 及以上就用其中回血最少的；没有就用能盖过的最小瓶。
+    /// 都盖不过时用回血最多的。
+    /// </summary>
+    private static int PickSuperAiPotionIndex(List<SuperAiPotion> pots, int rec, int missing)
+    {
+        var bestCover = -1;
+        var bestCoverHeal = 0;
+        var bestCoverFloor = false;
+        var bestUnder = -1;
+        var bestUnderHeal = -1;
+        if (pots == null)
+        {
+            return -1;
+        }
+
         for (var i = 0; i < pots.Count; i++)
         {
             if (pots[i].Type < SuperAiBattleItemMinType)
@@ -22784,25 +23065,32 @@ public static partial class SeqChapterTestUi
                 continue;
             }
 
-            var heal = pots[i].Power * rec / 100;
-            var over = Math.Abs(heal - missing);
-            if (over < bestScore)
+            var heal = SuperAiPotionHeal(pots[i].Power, rec);
+            if (heal <= 0)
             {
-                bestScore = over;
-                best = i;
+                continue;
+            }
+
+            var floor = pots[i].Power >= SuperAiPotionFloorPower;
+            if (heal >= missing)
+            {
+                if (bestCover < 0
+                    || (floor && !bestCoverFloor)
+                    || (floor == bestCoverFloor && heal < bestCoverHeal))
+                {
+                    bestCover = i;
+                    bestCoverHeal = heal;
+                    bestCoverFloor = floor;
+                }
+            }
+            else if (heal > bestUnderHeal)
+            {
+                bestUnder = i;
+                bestUnderHeal = heal;
             }
         }
 
-        if (best < 0 || best >= pots.Count)
-        {
-            return false;
-        }
-
-        var pot = pots[best];
-        str = "I|" + SuperAiHex(pot.BagIndex) + "|" + SuperAiHex(target.Idx);
-        label = (target.Idx == player.Idx ? "对自己用 " : "投给" + (target.Name ?? "?") + " ")
-                + (pot.Name ?? "血瓶");
-        return true;
+        return bestCover >= 0 ? bestCover : bestUnder;
     }
 
     private static bool SuperAiAnyAllyNeedsPotion()
@@ -22866,14 +23154,16 @@ public static partial class SeqChapterTestUi
             return;
         }
 
-        // 仅普通百人100、噩梦89/90/97–100 丢瓶；其它层与非百人一律不丢
-        if (!IsSuperAiHighPotionPressureNow())
+        // 百人各层都配对。高压只丢瓶；其它层咒术蓝过半改补血魔法，否则仍丢瓶。非百人不丢。
+        if (!IsSuperAiDojoPotionFloorNow())
         {
-            _superAiPotionPlanNote = "血瓶：仅普通100/噩梦高压可用";
+            _superAiPotionPlanNote = "血瓶：非百人不丢";
             WriteLog("SuperAI potion plan " + _superAiPotionPlanNote
                      + " dojo=" + _superAiDojoMode);
             return;
         }
+
+        TryPullEmptySorcererPotions();
 
         EnsureSuperAiDojoRevivePlan();
         var rcvCount = CountSuperAiAllyRcvUp();
@@ -22918,7 +23208,14 @@ public static partial class SeqChapterTestUi
                      + (string.IsNullOrEmpty(why) ? "" : " 因=" + why));
             if (tier < int.MaxValue && !_superAiDojoReviveByGiver.ContainsKey(u.Idx))
             {
-                givers.Add(u);
+                if (!IsSuperAiHighPotionPressureNow() && !IsSuperAiSorcererJob(u))
+                {
+                    WriteLog("SuperAI potion skip #" + u.Idx + " 非高压其它职业不丢瓶");
+                }
+                else
+                {
+                    givers.Add(u);
+                }
             }
             else if (tier < int.MaxValue && _superAiDojoReviveByGiver.ContainsKey(u.Idx))
             {
@@ -22990,6 +23287,7 @@ public static partial class SeqChapterTestUi
     /// </summary>
     private static void PlanSuperAiIllusionPotions()
     {
+        TryPullEmptySorcererPotions();
         int prayRaw;
         if (!TryReadSuperAiFieldPray(out prayRaw) || (prayRaw & (1 | 2 | 4 | 8)) == 0)
         {
@@ -23101,7 +23399,7 @@ public static partial class SeqChapterTestUi
         WriteLog("SuperAI illusion potion " + _superAiPotionPlanNote);
     }
 
-    /// <summary>需瓶血线：仅高压层（普通100 / 噩梦89/90/97–100）人70%/宠50%；其它场合不丢瓶。</summary>
+    /// <summary>需瓶血线。高压人70%/宠50%；普通其它层人40%/宠20%；噩梦其它层人50%/宠30%。</summary>
     private static float GetSuperAiPotionHpThreshold(SuperAiUnitSnap u)
     {
         float playerLine;
@@ -23117,7 +23415,28 @@ public static partial class SeqChapterTestUi
         return layer == 89 || layer == 90 || (layer >= 97 && layer <= 100);
     }
 
-    /// <summary>仅此时允许丢瓶：普通百人100，或噩梦89/90/97–100。</summary>
+    /// <summary>人在百人道场且读到层数。高压和其它层都在这里配对。</summary>
+    private static bool IsSuperAiDojoPotionFloorNow()
+    {
+        if (!_superAiDojoMode)
+        {
+            return false;
+        }
+
+        int floor;
+        string floorName;
+        int mapResId;
+        if (!TryGetCurrentMapInfo(out floor, out floorName, out mapResId)
+            || floor != DojoBattleFloor)
+        {
+            return false;
+        }
+
+        int layer;
+        return TryGetAiDojoLayer(out layer) && layer > 0;
+    }
+
+    /// <summary>仅此时咒术只丢瓶、不代补：普通百人100，或噩梦89/90/97–100。</summary>
     private static bool IsSuperAiHighPotionPressureNow()
     {
         if (!_superAiDojoMode)
@@ -23178,10 +23497,30 @@ public static partial class SeqChapterTestUi
         return player.MaxMp;
     }
 
-    /// <summary>旧：非高压咒术代补。现仅高压可丢瓶，非高压整段血瓶关闭，代补不再启用。</summary>
+    /// <summary>百人非高压，咒术当前蓝高于一半，并且能放补血魔法(61)。高压层只丢瓶。</summary>
     private static bool SuperAiSorcererCanHealInsteadOfPotion(SuperAiUnitSnap player)
     {
-        return false;
+        if (!player.Mine || !player.IsPlayer || !IsSuperAiSorcererJob(player)
+            || player.Unable || player.Hp <= 0 || string.IsNullOrEmpty(player.Uid)
+            || !IsSuperAiDojoPotionFloorNow() || IsSuperAiHighPotionPressureNow())
+        {
+            return false;
+        }
+
+        var mp = ResolveSuperAiPlayerMp(player);
+        var maxMp = ResolveSuperAiPlayerMaxMp(player);
+        if (maxMp <= 0 || mp * 2 <= maxMp)
+        {
+            return false;
+        }
+
+        int skillIndex;
+        int techIndex;
+        int level;
+        string skillName;
+        return TryResolveSuperAiPlayerSkillByIdOrName(
+            player.Uid, mp, SuperAiSkillIdPriestHeal, "",
+            out skillIndex, out techIndex, out level, out skillName);
     }
 
     /// <summary>非高压咒术：用最高级补血魔法打规划目标，代替 I| 丢瓶。</summary>
@@ -23234,24 +23573,60 @@ public static partial class SeqChapterTestUi
     private static void ResolveSuperAiPotionHpLines(
         out float playerLine, out float petLine, out string tag)
     {
-        playerLine = SuperAiPotionHpHighPlayer;
-        petLine = SuperAiPotionHpHighPet;
-        tag = "禁瓶";
-
-        if (!IsSuperAiHighPotionPressureNow())
+        if (_superAiIllusionMode && !_superAiDojoMode)
         {
+            playerLine = SuperAiPotionHpHighPlayer;
+            petLine = SuperAiPotionHpHighPet;
+            tag = "魔域";
+            return;
+        }
+
+        playerLine = SuperAiPotionHpDojoNormalPlayer;
+        petLine = SuperAiPotionHpDojoNormalPet;
+        tag = "普通";
+
+        if (!_superAiDojoMode)
+        {
+            return;
+        }
+
+        int floor;
+        string floorName;
+        int mapResId;
+        if (!TryGetCurrentMapInfo(out floor, out floorName, out mapResId)
+            || floor != DojoBattleFloor)
+        {
+            tag = "百人未进图";
             return;
         }
 
         int layer;
         TryGetAiDojoLayer(out layer);
-        int floor;
-        string floorName;
-        int mapResId;
-        TryGetCurrentMapInfo(out floor, out floorName, out mapResId);
-        tag = IsNightmareDojoName(floorName)
-            ? ("噩梦高压第" + layer)
-            : ("普通百人第" + layer);
+        if (IsNightmareDojoName(floorName))
+        {
+            if (IsSuperAiDojoHellHighPotionLayer(layer))
+            {
+                playerLine = SuperAiPotionHpHighPlayer;
+                petLine = SuperAiPotionHpHighPet;
+                tag = "噩梦高压第" + layer;
+                return;
+            }
+
+            playerLine = SuperAiPotionHpDojoHellPlayer;
+            petLine = SuperAiPotionHpDojoHellPet;
+            tag = layer > 0 ? ("噩梦第" + layer) : "噩梦";
+            return;
+        }
+
+        if (layer == 100)
+        {
+            playerLine = SuperAiPotionHpHighPlayer;
+            petLine = SuperAiPotionHpHighPet;
+            tag = "普通百人第100";
+            return;
+        }
+
+        tag = layer > 0 ? ("普通百人第" + layer) : "普通百人";
     }
 
     private static string FormatSuperAiPotionLineLabel()
@@ -23400,21 +23775,41 @@ public static partial class SeqChapterTestUi
             targetIdx = lowest.Idx;
         }
 
-        if (targetIdx < 0 || targetIdx == oldTarget)
+        if (targetIdx < 0)
         {
             return cmd;
         }
 
+        SuperAiUnitSnap target;
+        if (!TryFindSuperAiUnitByIdx(targetIdx, out target))
+        {
+            return cmd;
+        }
+
+        var best = PickSuperAiPotionIndex(pots, SuperAiPotionRecovery(target), Math.Max(1, target.MaxHp - target.Hp));
+        var bagOut = bag;
+        if (best >= 0 && best < pots.Count)
+        {
+            bagOut = pots[best].BagIndex;
+        }
+
+        if (bagOut == bag && targetIdx == oldTarget)
+        {
+            return cmd;
+        }
+
+        parts[1] = SuperAiHex(bagOut);
         parts[2] = SuperAiHex(targetIdx);
         var rewritten = string.Join("|", parts);
         WriteLog("SuperAI potion retarget " + cmd + " -> " + rewritten
-                 + " 按血量% " + _superAiPotionPlanNote);
+                 + " power=" + (best >= 0 && best < pots.Count ? pots[best].Power.ToString() : "?")
+                 + " " + _superAiPotionPlanNote);
         return rewritten;
     }
 
     private static bool SuperAiNeedsPotion(SuperAiUnitSnap u)
     {
-        if (!IsSuperAiHighPotionPressureNow())
+        if (!IsSuperAiDojoPotionFloorNow())
         {
             return false;
         }
@@ -23844,7 +24239,7 @@ public static partial class SeqChapterTestUi
     // 旧 AssignSuperAiPotionSuggestions / ApplyPotionSuggest 已由 TryBuildSuperAiPotionCmd 通用优先级取代。
 
     /// <summary>
-    /// 判断有没有血瓶：扫 uid 背包 8–67 格，认生命力回复药道具号 15611–15615（或 Type≥23 的同系药）。
+    /// 判断有没有血瓶：扫 uid 背包 8–67 格，认生命力回复药 100–1000（15606–15615）。
     /// 规划日志用 FormatSuperAiHpPotionScan；这里不每格打日志，避免刷屏。
     /// </summary>
     private static List<SuperAiPotion> ScanSuperAiHpPotions(string uid)
@@ -23927,9 +24322,7 @@ public static partial class SeqChapterTestUi
         return TryGetSuperAiHpPotionPowerByItemId(itemId, out p);
     }
 
-    /// <summary>
-    /// 优先按道具号 15611–15615 识别；回血量 = Power × 回复 / 100。
-    /// </summary>
+    /// <summary>优先按道具号 15606–15615（100–1000）识别；回血量 = 药力 × 回复 / 100。</summary>
     private static bool TryParseSuperAiHpPotion(object data, int bagIndex, out SuperAiPotion pot)
     {
         pot = new SuperAiPotion();
@@ -23964,7 +24357,7 @@ public static partial class SeqChapterTestUi
                 power = ParseTrailingNumber(label);
             }
 
-            if (power <= 0)
+            if (power < 100 || power > 1000)
             {
                 return false;
             }
@@ -24058,33 +24451,144 @@ public static partial class SeqChapterTestUi
         return false;
     }
 
-    private static void TryQueueSuperAiPotionBankPull(string uid)
+    /// <summary>百人 AI 开着、人在战斗里、这场允许丢瓶，并且超银还没被确认没药。</summary>
+    private static bool SuperAiCanPullHpPotionsNow()
     {
+        if (!_superAiDojoMode)
+        {
+            return false;
+        }
+
+        if (!Convert.ToBoolean(GetStaticMember("BattleDataHolder", "IsInBattle") ?? false))
+        {
+            return false;
+        }
+
+        if (!IsSuperAiHighPotionPressureNow())
+        {
+            return false;
+        }
+
+        var battle = Convert.ToInt32(GetStaticMember("BattleDataHolder", "BattleIndex") ?? -1);
+        return battle < 0 || battle != _superAiPotionBankDryBattle;
+    }
+
+    private static void MarkSuperAiPotionBankDry()
+    {
+        var battle = Convert.ToInt32(GetStaticMember("BattleDataHolder", "BattleIndex") ?? -1);
+        if (battle == _superAiPotionBankDryBattle)
+        {
+            return;
+        }
+
+        _superAiPotionBankDryBattle = battle;
+        WriteLog("SuperAI potion bank dry battle=" + battle);
+    }
+
+    private static bool SuperAiPotionPullTriedThisTurn(string uid)
+    {
+        var battle = Convert.ToInt32(GetStaticMember("BattleDataHolder", "BattleIndex") ?? -1);
+        var turn = GetSuperAiBattleTurn();
+        if (battle != _superAiPotionPullMarkBattle || turn != _superAiPotionPullMarkTurn)
+        {
+            return false;
+        }
+
+        return _superAiPotionPullMarkUids.Contains(uid ?? "");
+    }
+
+    private static void MarkSuperAiPotionPullThisTurn(string uid)
+    {
+        var battle = Convert.ToInt32(GetStaticMember("BattleDataHolder", "BattleIndex") ?? -1);
+        var turn = GetSuperAiBattleTurn();
+        if (battle != _superAiPotionPullMarkBattle || turn != _superAiPotionPullMarkTurn)
+        {
+            _superAiPotionPullMarkBattle = battle;
+            _superAiPotionPullMarkTurn = turn;
+            _superAiPotionPullMarkUids.Clear();
+        }
+
+        _superAiPotionPullMarkUids.Add(uid ?? "");
+    }
+
+    private static bool SuperAiClientOwnsUid(string uid)
+    {
+        if (string.IsNullOrEmpty(uid))
+        {
+            return false;
+        }
+
+        var mine = CollectTeamOrMultiUids();
+        return mine != null && mine.Contains(uid);
+    }
+
+    /// <summary>
+    /// 百人战斗里，咒术背包没有血瓶就从超银取 20 瓶。用完了下一回合还能再取。
+    /// 超银确认没有之后，这场不再取。
+    /// </summary>
+    private static void TryPullEmptySorcererPotions()
+    {
+        if (!SuperAiCanPullHpPotionsNow() || _superAiBankPullActive)
+        {
+            return;
+        }
+
+        for (var i = 0; i < _superAiUnits.Count; i++)
+        {
+            var u = _superAiUnits[i];
+            if (!u.Mine || !u.IsPlayer || !IsSuperAiSorcererJob(u) || !SuperAiClientOwnsUid(u.Uid))
+            {
+                continue;
+            }
+
+            if (ScanSuperAiHpPotions(u.Uid).Count > 0 || SuperAiPotionPullTriedThisTurn(u.Uid))
+            {
+                continue;
+            }
+
+            MarkSuperAiPotionPullThisTurn(u.Uid);
+            StartSuperAiPotionBankPull(u.Uid, SuperAiSorcererBankTakeNum);
+            WriteLog("SuperAI sorcerer bank-pull 20 uid=" + TailUid(u.Uid)
+                     + " turn=" + GetSuperAiBattleTurn());
+            return;
+        }
+    }
+
+    private static void TryQueueSuperAiPotionBankPull(string uid, int num)
+    {
+        if (!SuperAiCanPullHpPotionsNow() || _superAiBankPullActive)
+        {
+            return;
+        }
+
         if (!_superAiPrepReady || string.IsNullOrEmpty(uid) || !SuperAiPrepBankHasAny(uid))
         {
             return;
         }
 
-        if (_superAiBankPullActive)
+        if (SuperAiPotionPullTriedThisTurn(uid))
         {
             return;
         }
 
-        // 战斗中也可取超银
-        StartSuperAiPotionBankPull(uid);
+        MarkSuperAiPotionPullThisTurn(uid);
+        StartSuperAiPotionBankPull(uid, num < 1 ? 1 : num);
     }
 
-    private static void StartSuperAiPotionBankPull(string uid)
+    private static void StartSuperAiPotionBankPull(string uid, int num)
     {
         _superAiBankPullActive = true;
         _superAiBankPullUid = uid ?? "";
+        _superAiBankPullNum = num < 1 ? 1 : num;
+        _superAiBankPullItemId = 0;
         _superAiBankPullPhase = 1;
         _superAiBankPullWaitMs = NowMs();
         _superAiBankPullWhTabDone = false;
         _superAiBankPullLastWhOpenMs = 0;
         ClearAccountBankItemCache();
-        Tip("AI血瓶：从账号银行取生命力回复药…");
+        Tip("AI血瓶：从账号银行取生命力回复药×" + _superAiBankPullNum + "…");
         WriteLog("SuperAI potion bank-pull start uid=" + uid
+                 + " num=" + _superAiBankPullNum
                  + " inBattle=" + Convert.ToBoolean(GetStaticMember("BattleDataHolder", "IsInBattle") ?? false));
     }
 
@@ -24103,8 +24607,8 @@ public static partial class SeqChapterTestUi
             return;
         }
 
-        // 背包已有则结束
-        if (ScanSuperAiHpPotions(uid).Count > 0)
+        // 还没发出取药包时，背包里已经有血瓶就不再取。发出之后要等关仓。
+        if (_superAiBankPullPhase < 3 && ScanSuperAiHpPotions(uid).Count > 0)
         {
             Tip("AI血瓶：背包已有生命力回复药");
             FinishSuperAiPotionBankPull(true);
@@ -24116,10 +24620,12 @@ public static partial class SeqChapterTestUi
             // 备战缓存已有仓格：战斗中直接取，不必先开 UI
             int cachedIdx;
             int cachedItem;
-            if (TryPickSuperAiBankPotionRow(uid, out cachedIdx, out cachedItem)
-                && TrySendAccountBankTakeNum(uid, cachedIdx, 1))
+            int cachedPile;
+            if (TryPickSuperAiBankPotionRow(uid, out cachedIdx, out cachedItem, out cachedPile)
+                && TryTakeSuperAiBankPotion(uid, cachedIdx, cachedItem, cachedPile))
             {
-                WriteLog("SuperAI potion bank-take(fast) idx=" + cachedIdx + " item=" + cachedItem);
+                WriteLog("SuperAI potion bank-take(fast) idx=" + cachedIdx
+                         + " item=" + cachedItem + " num=" + _superAiBankPullNum);
                 _superAiBankPullPhase = 3;
                 _superAiBankPullWaitMs = now;
                 return;
@@ -24169,25 +24675,28 @@ public static partial class SeqChapterTestUi
                 return;
             }
 
-            // 刷新缓存行，取最小一瓶（15611→…→15615）
+            // 优先 600，其次更大，最后才用更小的
             CacheSuperAiBankPotionsFromUpdate(uid, update);
             int bankIndex;
             int itemId;
-            if (!TryPickSuperAiBankPotionRow(uid, out bankIndex, out itemId))
+            int pile;
+            if (!TryPickSuperAiBankPotionRow(uid, out bankIndex, out itemId, out pile))
             {
-                Tip("AI血瓶：账号银行无生命力回复药");
+                Tip("AI血瓶：超银没有血瓶，本场不再取");
+                MarkSuperAiPotionBankDry();
                 FinishSuperAiPotionBankPull(false);
                 return;
             }
 
-            if (!TrySendAccountBankTakeNum(uid, bankIndex, 1))
+            if (!TryTakeSuperAiBankPotion(uid, bankIndex, itemId, pile))
             {
                 Tip("AI血瓶：取药发包失败");
                 FinishSuperAiPotionBankPull(false);
                 return;
             }
 
-            WriteLog("SuperAI potion bank-take idx=" + bankIndex + " item=" + itemId);
+            WriteLog("SuperAI potion bank-take idx=" + bankIndex
+                     + " item=" + itemId + " num=" + _superAiBankPullNum);
             _superAiBankPullPhase = 3;
             _superAiBankPullWaitMs = now;
             return;
@@ -24195,7 +24704,7 @@ public static partial class SeqChapterTestUi
 
         if (_superAiBankPullPhase == 3)
         {
-            if (now - _superAiBankPullWaitMs < 600)
+            if (now - _superAiBankPullWaitMs < 1000)
             {
                 return;
             }
@@ -24203,8 +24712,8 @@ public static partial class SeqChapterTestUi
             TrySendAccountBankClose(uid);
             if (ScanSuperAiHpPotions(uid).Count > 0)
             {
-                Tip("AI血瓶：已从账号银行取出");
-                DecrementSuperAiPrepBankCache(uid);
+                Tip("AI血瓶：已从账号银行取出×" + _superAiBankPullNum);
+                DecrementSuperAiPrepBankCache(uid, _superAiBankPullItemId, _superAiBankPullNum);
                 FinishSuperAiPotionBankPull(true);
             }
             else if (now - _superAiBankPullWaitMs > 3000)
@@ -24223,30 +24732,63 @@ public static partial class SeqChapterTestUi
         WriteLog("SuperAI potion bank-pull end ok=" + ok);
     }
 
-    private static bool TryPickSuperAiBankPotionRow(string uid, out int bankIndex, out int itemId)
+    private static bool TryTakeSuperAiBankPotion(string uid, int bankIndex, int itemId, int pile)
+    {
+        var num = _superAiBankPullNum;
+        if (pile > 0 && num > pile)
+        {
+            num = pile;
+        }
+
+        if (num < 1)
+        {
+            num = 1;
+        }
+
+        _superAiBankPullNum = num;
+        _superAiBankPullItemId = itemId;
+        return TrySendAccountBankTakeNum(uid, bankIndex, num);
+    }
+
+    private static bool TryPickSuperAiBankPotionRow(string uid, out int bankIndex, out int itemId, out int pile)
     {
         bankIndex = -1;
         itemId = 0;
+        pile = 0;
         List<int[]> rows;
         if (!_superAiPrepBankRows.TryGetValue(uid, out rows) || rows == null)
         {
             return false;
         }
 
-        // 优先小瓶
-        for (var t = 0; t < SuperAiHpPotionItemIds.Length; t++)
+        for (var p = 0; p < SuperAiHpPotionPullPowers.Length; p++)
         {
-            var want = SuperAiHpPotionItemIds[t];
+            var wantId = 0;
+            for (var t = 0; t < SuperAiHpPotionPowers.Length; t++)
+            {
+                if (SuperAiHpPotionPowers[t] == SuperAiHpPotionPullPowers[p])
+                {
+                    wantId = SuperAiHpPotionItemIds[t];
+                    break;
+                }
+            }
+
+            if (wantId <= 0)
+            {
+                continue;
+            }
+
             for (var i = 0; i < rows.Count; i++)
             {
                 var row = rows[i];
-                if (row == null || row.Length < 3 || row[0] != want || row[2] <= 0)
+                if (row == null || row.Length < 3 || row[0] != wantId || row[2] <= 0)
                 {
                     continue;
                 }
 
                 itemId = row[0];
                 bankIndex = row[1];
+                pile = row[2];
                 return bankIndex >= 0;
             }
         }
@@ -24254,33 +24796,46 @@ public static partial class SeqChapterTestUi
         return false;
     }
 
-    private static void DecrementSuperAiPrepBankCache(string uid)
+    private static void DecrementSuperAiPrepBankCache(string uid, int itemId, int num)
     {
-        List<int[]> rows;
-        if (_superAiPrepBankRows.TryGetValue(uid, out rows) && rows != null)
+        if (num < 1)
         {
-            for (var t = 0; t < SuperAiHpPotionItemIds.Length; t++)
+            num = 1;
+        }
+
+        List<int[]> rows;
+        if (!_superAiPrepBankRows.TryGetValue(uid, out rows) || rows == null)
+        {
+            return;
+        }
+
+        for (var i = 0; i < rows.Count; i++)
+        {
+            var row = rows[i];
+            if (row == null || row.Length < 3 || row[0] != itemId || row[2] <= 0)
             {
-                var want = SuperAiHpPotionItemIds[t];
-                for (var i = 0; i < rows.Count; i++)
+                continue;
+            }
+
+            row[2] -= num;
+            if (row[2] < 0)
+            {
+                row[2] = 0;
+            }
+
+            var tier = SuperAiHpPotionTierIndex(itemId);
+            int[] counts;
+            if (tier >= 0 && _superAiPrepBankCounts.TryGetValue(uid, out counts) && counts != null
+                && tier < counts.Length)
+            {
+                counts[tier] -= num;
+                if (counts[tier] < 0)
                 {
-                    var row = rows[i];
-                    if (row == null || row.Length < 3 || row[0] != want || row[2] <= 0)
-                    {
-                        continue;
-                    }
-
-                    row[2]--;
-                    int[] counts;
-                    if (_superAiPrepBankCounts.TryGetValue(uid, out counts) && counts != null
-                        && t < counts.Length && counts[t] > 0)
-                    {
-                        counts[t]--;
-                    }
-
-                    return;
+                    counts[tier] = 0;
                 }
             }
+
+            return;
         }
     }
 
@@ -25505,8 +26060,13 @@ public static partial class SeqChapterTestUi
             IsAreaExtractScriptLoopOn() ? "提取采集物（停止）" : "提取采集物",
             ToggleAreaExtractScript);
         place("UseBagItems", "ubi", 0.50f, 0.28f, 0.22f, "用背包道具（开/停）", RunUseBagItems);
-        place("AutoPoint", "apb", 0.55f, 0.35f, 0.65f, "一键加点", RunAutoPoint);
-        place("ForceClose4", "fc4", 0.55f, 0.22f, 0.22f, "一键断线", RunForceDisconnectClose4);
+        if (EnablePrivatePeakMatch)
+        {
+            place(
+                "PeakMatch", "pkm", 0.55f, 0.22f, 0.28f,
+                _peakMatchActive ? "自动匹配巅峰赛（停止）" : "自动匹配巅峰赛",
+                TogglePeakMatch);
+        }
         place(
             "JunkDrop", "jdb", 0.48f, 0.28f, 0.22f,
             _junkDropActive ? "一键丢弃（停止）" : "一键丢弃（开/停）",
@@ -25756,6 +26316,11 @@ public static partial class SeqChapterTestUi
         if (_brawlSignActive)
         {
             return "大乱斗报名: " + BrawlPhaseName(_brawlSignPhase) + "\n" + (_brawlSignNote ?? "");
+        }
+
+        if (_peakMatchActive)
+        {
+            return FormatPeakMatchStatus();
         }
 
         if (_brownActive)
@@ -26032,23 +26597,29 @@ public static partial class SeqChapterTestUi
         _crystalChallengeLevelId = CrystalChallengeDefaultDifficulty;
         _crystalChallengeMaxWins = 1;
         _crystalChallengeRelayOwned = false;
-        _crystalChallengeGem = false;
+        _crystalChallengePlace = CrystalPlaceCrystal;
         StartCrystalChallenge();
     }
 
     /// <summary>中控指定水晶之地难度后开跑。maxWins=1 打一场；传递挑战传 3。</summary>
     public static string TryStartCrystalChallengeFromControl(int difficulty, int maxWins)
     {
-        return StartCrystalChallengeFromControl(difficulty, maxWins, false);
+        return StartCrystalChallengeFromControl(difficulty, maxWins, CrystalPlaceCrystal);
+    }
+
+    /// <summary>中控指定声望之城难度后开跑。打开挑战等 1 秒，再切 Tab3。</summary>
+    public static string TryStartFameChallengeFromControl(int difficulty, int maxWins)
+    {
+        return StartCrystalChallengeFromControl(difficulty, maxWins, CrystalPlaceFame);
     }
 
     /// <summary>中控指定宝石圣域难度后开跑。路线跟水晶之地一样，打开挑战后等 1 秒再切页。</summary>
     public static string TryStartGemChallengeFromControl(int difficulty, int maxWins)
     {
-        return StartCrystalChallengeFromControl(difficulty, maxWins, true);
+        return StartCrystalChallengeFromControl(difficulty, maxWins, CrystalPlaceGem);
     }
 
-    private static string StartCrystalChallengeFromControl(int difficulty, int maxWins, bool gem)
+    private static string StartCrystalChallengeFromControl(int difficulty, int maxWins, int place)
     {
         if (!EnablePrivateCrystalChallenge)
         {
@@ -26082,7 +26653,7 @@ public static partial class SeqChapterTestUi
         _crystalChallengeLevelId = difficulty;
         _crystalChallengeMaxWins = maxWins;
         _crystalChallengeRelayOwned = maxWins > 1;
-        _crystalChallengeGem = gem;
+        _crystalChallengePlace = place;
         StartCrystalChallenge();
         if (_crystalChallengeActive)
         {
@@ -26091,7 +26662,7 @@ public static partial class SeqChapterTestUi
         }
 
         _crystalChallengeRelayOwned = false;
-        _crystalChallengeGem = false;
+        _crystalChallengePlace = CrystalPlaceCrystal;
 
         var err = _crystalChallengeStartError;
         if (string.IsNullOrEmpty(err))
@@ -26115,14 +26686,44 @@ public static partial class SeqChapterTestUi
         return CrystalChallengePlaceName() + "难度" + _crystalChallengeLevelId + " " + lv + "级";
     }
 
+    private static bool CrystalChallengeNeedsPage()
+    {
+        return _crystalChallengePlace != CrystalPlaceCrystal;
+    }
+
     private static string CrystalChallengePlaceName()
     {
-        return _crystalChallengeGem ? "宝石圣域" : "水晶之地";
+        if (_crystalChallengePlace == CrystalPlaceFame)
+        {
+            return "声望之城";
+        }
+
+        if (_crystalChallengePlace == CrystalPlaceGem)
+        {
+            return "宝石圣域";
+        }
+
+        return "水晶之地";
     }
 
     private static int CrystalChallengeDungeonNow()
     {
-        return _crystalChallengeGem ? GemChallengeDungeonId : CrystalChallengeDungeonId;
+        if (_crystalChallengePlace == CrystalPlaceFame)
+        {
+            return FameChallengeDungeonId;
+        }
+
+        if (_crystalChallengePlace == CrystalPlaceGem)
+        {
+            return GemChallengeDungeonId;
+        }
+
+        return CrystalChallengeDungeonId;
+    }
+
+    private static string CrystalChallengeTabMember()
+    {
+        return _crystalChallengePlace == CrystalPlaceFame ? "m_Tog_Tab_3" : "m_Tog_Tab_4";
     }
 
     private static readonly string[] CrystalDifficultyRoman =
@@ -26138,7 +26739,7 @@ public static partial class SeqChapterTestUi
         var list = panel == null ? null : GetMember(panel, "mNowPageConfig") as IList;
         if (list == null || list.Count == 0)
         {
-            return !_crystalChallengeGem;
+            return _crystalChallengePlace == CrystalPlaceCrystal;
         }
 
         var rowDungeon = Convert.ToInt32(GetMember(list[0], "DungeonId") ?? 0);
@@ -26194,7 +26795,7 @@ public static partial class SeqChapterTestUi
         }
 
         var shown = Convert.ToString(GetMember(list[index], "Difficulty") ?? "");
-        WriteLog("crystal level pick gem=" + _crystalChallengeGem
+        WriteLog("crystal level pick place=" + CrystalChallengePlaceName()
                  + " index=" + index + " id=" + levelId
                  + " show=" + shown + " rows=" + list.Count);
         return levelId > 0;
@@ -26275,7 +26876,7 @@ public static partial class SeqChapterTestUi
         _crystalStoreWaiting = false;
         _crystalStoreUids = null;
         _crystalChallengeRelayOwned = false;
-        _crystalChallengeGem = false;
+        _crystalChallengePlace = CrystalPlaceCrystal;
         _crystalChallengeNote = reason ?? "";
         TryCloseExistingUiPanel("BOSSChallengePanel");
         if (_floraHealActive)
@@ -26374,15 +26975,15 @@ public static partial class SeqChapterTestUi
             // ignore
         }
 
-        // 打开挑战后第一页就是水晶。宝石圣域要等 1 秒再切可见第 3 页（Tab4），不能一打开就切。
+        // 打开挑战后第一页就是水晶。声望之城和宝石圣域要等 1 秒再切页，不能一打开就切。
         if (!IsUiPanelLikelyOpen("BOSSChallengePanel"))
         {
             TryOpenUiPanelBare("BOSSChallengePanel");
         }
 
-        if (_crystalChallengeGem)
+        if (CrystalChallengeNeedsPage())
         {
-            _crystalChallengeNote = "打开挑战，1秒后切宝石圣域";
+            _crystalChallengeNote = "打开挑战，1秒后切" + CrystalChallengePlaceName();
             return;
         }
 
@@ -26397,8 +26998,8 @@ public static partial class SeqChapterTestUi
         }
     }
 
-    /// <summary>切到可见第 3 页宝石圣域（m_Tog_Tab_4）。开关没开时回包不会刷子面板，所以拨开。</summary>
-    private static bool TrySwitchGemChallengeTab()
+    /// <summary>切到声望之城（Tab3）或宝石圣域（Tab4）。开关没开时回包不会刷子面板，所以拨开。</summary>
+    private static bool TrySwitchPagedChallengeTab()
     {
         try
         {
@@ -26422,11 +27023,12 @@ public static partial class SeqChapterTestUi
                 // ignore
             }
 
-            var tog = GetMember(panel, "m_Tog_Tab_4");
+            var tabName = CrystalChallengeTabMember();
+            var tog = GetMember(panel, tabName);
             if (tog == null)
             {
-                WriteLog("gem m_Tog_Tab_4 missing");
-                return TrySendCrystalAndSwMsg("获取数据", GemChallengeDungeonId, 0, uid);
+                WriteLog("challenge " + tabName + " missing");
+                return TrySendCrystalAndSwMsg("获取数据", CrystalChallengeDungeonNow(), 0, uid);
             }
 
             var on = false;
@@ -26443,16 +27045,16 @@ public static partial class SeqChapterTestUi
             {
                 SetMember(tog, "IsOn", true);
                 SetProp(tog, "IsOn", true);
-                WriteLog("gem switch challenge tab4");
+                WriteLog("challenge switch " + tabName);
                 return true;
             }
 
-            WriteLog("gem tab4 already on, refresh");
-            return TrySendCrystalAndSwMsg("获取数据", GemChallengeDungeonId, 0, uid);
+            WriteLog("challenge " + tabName + " already on, refresh");
+            return TrySendCrystalAndSwMsg("获取数据", CrystalChallengeDungeonNow(), 0, uid);
         }
         catch (Exception ex)
         {
-            WriteLog("gem switch tab EX: " + RootMessage(ex));
+            WriteLog("challenge switch tab EX: " + RootMessage(ex));
             return false;
         }
     }
@@ -26659,7 +27261,7 @@ public static partial class SeqChapterTestUi
     {
         Tip(CrystalChallengePlaceName() + "已胜" + _crystalChallengeWins + "次，回城治疗");
         WriteLog("crystal-challenge next wins=" + _crystalChallengeWins
-                 + " gem=" + _crystalChallengeGem);
+                 + " place=" + CrystalChallengePlaceName());
         CrystalChallengeBeginHeal();
     }
 
@@ -27268,11 +27870,12 @@ public static partial class SeqChapterTestUi
 
         if (_crystalChallengePhase == CrystalChallengeWaitInfo)
         {
-            if (_crystalChallengeGem && _crystalUiStep < 2)
+            if (CrystalChallengeNeedsPage() && _crystalUiStep < 2)
             {
+                var pageName = CrystalChallengePlaceName();
                 if (now - _crystalChallengeSinceMs >= CrystalChallengeInfoWaitMs)
                 {
-                    StopCrystalChallenge("打开宝石圣域超时");
+                    StopCrystalChallenge("打开" + pageName + "超时");
                     return;
                 }
                 if (!IsUiPanelLikelyOpen("BOSSChallengePanel"))
@@ -27288,14 +27891,14 @@ public static partial class SeqChapterTestUi
                     if (now - _crystalChallengeSinceMs < 1000)
                     {
                         var left = (1000 - (now - _crystalChallengeSinceMs) + 999) / 1000;
-                        _crystalChallengeNote = "已打开挑战，" + left + "秒后切宝石圣域";
+                        _crystalChallengeNote = "已打开挑战，" + left + "秒后切" + pageName;
                         RefreshScriptRunStatus();
                         return;
                     }
 
-                    if (!TrySwitchGemChallengeTab())
+                    if (!TrySwitchPagedChallengeTab())
                     {
-                        _crystalChallengeNote = "切宝石圣域失败，重试";
+                        _crystalChallengeNote = "切" + pageName + "失败，重试";
                         RefreshScriptRunStatus();
                         return;
                     }
@@ -27303,7 +27906,7 @@ public static partial class SeqChapterTestUi
                     _crystalUiStep = 1;
                     _crystalChallengeSinceMs = now;
                     _crystalRemainReady = false;
-                    _crystalChallengeNote = "已切宝石圣域，1秒后开始";
+                    _crystalChallengeNote = "已切" + pageName + "，1秒后开始";
                     RefreshScriptRunStatus();
                     return;
                 }
@@ -27311,7 +27914,7 @@ public static partial class SeqChapterTestUi
                 if (now - _crystalChallengeSinceMs < 1000)
                 {
                     var left = (1000 - (now - _crystalChallengeSinceMs) + 999) / 1000;
-                    _crystalChallengeNote = "已切宝石圣域，" + left + "秒后开始";
+                    _crystalChallengeNote = "已切" + pageName + "，" + left + "秒后开始";
                     RefreshScriptRunStatus();
                     return;
                 }
@@ -27334,7 +27937,7 @@ public static partial class SeqChapterTestUi
             {
                 WriteLog("crystal-challenge info timeout got=" + got
                          + " dung=" + dungeonId + " remain=" + remain
-                         + " gem=" + _crystalChallengeGem
+                         + " place=" + CrystalChallengePlaceName()
                          + " child=" + (FindCrystalAndSwPanel() != null));
                 StopCrystalChallenge("没读到" + CrystalChallengePlaceName() + "次数");
             }
@@ -27379,7 +27982,7 @@ public static partial class SeqChapterTestUi
                 }
 
                 _crystalChallengeWins++;
-                _crystalChallengeNote = _crystalChallengeGem
+                _crystalChallengeNote = CrystalChallengeNeedsPage()
                     ? "挑战胜利，稍等再继续"
                     : "挑战胜利，稍等再存水晶";
                 WriteLog("crystal-challenge win wins=" + _crystalChallengeWins);
@@ -27420,7 +28023,7 @@ public static partial class SeqChapterTestUi
             var waited = now - _crystalChallengeSinceMs;
             if (waited >= 1500)
             {
-                if (_crystalChallengeGem)
+                if (CrystalChallengeNeedsPage())
                 {
                     CrystalChallengeAfterClear();
                     return;
@@ -27430,7 +28033,7 @@ public static partial class SeqChapterTestUi
                 return;
             }
 
-            _crystalChallengeNote = (_crystalChallengeGem ? "挑战胜利，稍等 " : "挑战胜利，稍等再存水晶 ")
+            _crystalChallengeNote = (CrystalChallengeNeedsPage() ? "挑战胜利，稍等 " : "挑战胜利，稍等再存水晶 ")
                                     + "现" + townFloor + " " + townName;
             RefreshScriptRunStatus();
         }
@@ -29008,7 +29611,8 @@ public static partial class SeqChapterTestUi
     {
         if (_dojoRunActive || _dojoHellActive || _floraHealActive || _banshanTestActive
             || _warpWaitActive || _wildExActive || _fullScriptActive || _moneyFarmActive
-            || _crystalChallengeActive || _saveGoldActive || _coinExActive || _potReceiveActive || _brownActive || _petSplitActive || _hangNavActive || _sellStoneActive)
+            || _crystalChallengeActive || _saveGoldActive || _coinExActive || _potReceiveActive || _brownActive || _petSplitActive || _hangNavActive || _sellStoneActive
+            || _peakMatchActive)
         {
             return FailBrawlSign("请先停其它脚本");
         }

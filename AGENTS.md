@@ -58,6 +58,8 @@ Rules（清缓存后仍生效）：`.cursor/rules/`，尤其 work-dir、do-not-p
 反编译只读：`tools/hotfix_ilspy/`（大文件，按需 Grep，勿整文件灌进上下文）  
 卡图 / 传送落地后官方往回城走：彻底清路径 → 等 2 秒 → `AutoWarpIndex=0` + `RunTask`（见 `.cursor/rules/seqchapter-official-nav-reset.mdc`）。
 
+对话记忆可以清。清完先读 [`agent记忆交接.md`](agent记忆交接.md)，再做下面的自检。
+
 ## 清缓存后自检
 
 1. 能说出：**crosscopy=干净版，cross=打补丁工作区**

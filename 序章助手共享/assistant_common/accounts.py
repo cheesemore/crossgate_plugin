@@ -10,15 +10,17 @@ from typing import Any
 from .config import ACCOUNTS_PATH, DATA_DIR
 
 
-# 传递挑战：默认只打百人和噩梦百人。水晶、宝石、魔域默认不挑战。
+# 传递挑战：默认只打百人和噩梦百人。水晶、声望、宝石、魔域默认不挑战。
 RELAY_DOJO_LAYER_DEFAULT = 31
 RELAY_HELL_LAYER_DEFAULT = 2
 RELAY_CRYSTAL_DIFF_DEFAULT = 6
+RELAY_FAME_DIFF_DEFAULT = 6
 RELAY_GEM_DIFF_DEFAULT = 7
 RELAY_ILLUSION_DIFF_DEFAULT = 3
 RELAY_DOJO_LAYER_MAX = 200
 RELAY_HELL_LAYER_MAX = 30
 RELAY_CRYSTAL_DIFF_MAX = 7
+RELAY_FAME_DIFF_MAX = 7
 RELAY_GEM_DIFF_MAX = 7
 RELAY_ILLUSION_DIFF_MAX = 3
 
@@ -39,6 +41,8 @@ class AccountProfile:
     relay_hell_layer: int = RELAY_HELL_LAYER_DEFAULT
     relay_crystal: bool = False
     relay_crystal_diff: int = RELAY_CRYSTAL_DIFF_DEFAULT
+    relay_fame: bool = False
+    relay_fame_diff: int = RELAY_FAME_DIFF_DEFAULT
     relay_gem: bool = False
     relay_gem_diff: int = RELAY_GEM_DIFF_DEFAULT
     relay_illusion: bool = False
@@ -52,6 +56,8 @@ class AccountProfile:
             parts.append(f"噩梦{self.relay_hell_layer}")
         if self.relay_crystal:
             parts.append(f"水晶{self.relay_crystal_diff}")
+        if self.relay_fame:
+            parts.append(f"声望{self.relay_fame_diff}")
         if self.relay_gem:
             parts.append(f"宝石{self.relay_gem_diff}")
         if self.relay_illusion:
@@ -136,6 +142,10 @@ def _from_dict(item: dict[str, Any]) -> AccountProfile:
         relay_crystal=_relay_bool(item, "relay_crystal", False),
         relay_crystal_diff=_relay_int(
             item, "relay_crystal_diff", RELAY_CRYSTAL_DIFF_DEFAULT, 1, RELAY_CRYSTAL_DIFF_MAX
+        ),
+        relay_fame=_relay_bool(item, "relay_fame", False),
+        relay_fame_diff=_relay_int(
+            item, "relay_fame_diff", RELAY_FAME_DIFF_DEFAULT, 1, RELAY_FAME_DIFF_MAX
         ),
         relay_gem=_relay_bool(item, "relay_gem", False),
         relay_gem_diff=_relay_int(

@@ -551,6 +551,11 @@ public static class SeqChapterMiniBridge
                     "TryStartCrystalChallengeFromControl",
                     new object[] { GetInt(prm, "difficulty", 2), GetInt(prm, "max_wins", 1) },
                     out msg);
+            case "fame_challenge":
+                return DoStartScript(
+                    "TryStartFameChallengeFromControl",
+                    new object[] { GetInt(prm, "difficulty", 6), GetInt(prm, "max_wins", 1) },
+                    out msg);
             case "gem_challenge":
                 return DoStartScript(
                     "TryStartGemChallengeFromControl",
@@ -566,6 +571,9 @@ public static class SeqChapterMiniBridge
             case "brawl_sign":
             case "brawl":
                 return DoStartScript("TryStartBrawlSignFromControl", null, out msg);
+            case "peak_match":
+            case "peak":
+                return DoStartScript("TryStartPeakMatchFromControl", null, out msg);
             case "enchant_stone":
                 return DoStartScript("TryStartEnchantStoneSortFromControl", null, out msg);
             case "item_transfer":
