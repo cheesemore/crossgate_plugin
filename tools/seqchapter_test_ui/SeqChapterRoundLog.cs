@@ -17,7 +17,17 @@ public static partial class SeqChapterTestUi
     private static string _aiRoundPlayerAct2 = "";
     private static string _aiRoundPetAct = "自动";
     private static bool _aiRoundNoPet;
+    private static readonly Dictionary<string, AiRoundSlot> _aiRoundByKey =
+        new Dictionary<string, AiRoundSlot>(StringComparer.Ordinal);
     private static int _aiRoundTakeoverBattle = int.MinValue;
+
+    private sealed class AiRoundSlot
+    {
+        public string PlayerAct = "自动";
+        public string PlayerAct2 = "";
+        public string PetAct = "自动";
+        public bool NoPet;
+    }
     private static string _aiRoundLastKey = "";
     private static string _aiCmdReason = "";
     private static bool _aiRoundDirty = true;
@@ -53,6 +63,7 @@ public static partial class SeqChapterTestUi
         _aiRoundPlayerAct2 = "";
         _aiRoundPetAct = "自动";
         _aiRoundNoPet = false;
+        _aiRoundByKey.Clear();
         _aiRoundTakeoverBattle = int.MinValue;
         _aiRoundLastKey = "";
         _aiRoundLines.Clear();
@@ -141,8 +152,12 @@ public static partial class SeqChapterTestUi
             turn = 0;
         }
 
-        var key = _aiRoundBattle + "|" + turn + "|" + (actor ?? "") + "|" + taken
-                  + "|" + (action ?? "") + "|" + (reason ?? "");
+        string uid;
+        int idx;
+        AiRoundCurrentWho(out uid, out idx);
+        var slot = AiRoundSlotFor(uid, idx, true);
+        var key = _aiRoundBattle + "|" + turn + "|" + (uid ?? "") + "|" + idx + "|"
+                  + (actor ?? "") + "|" + taken + "|" + (action ?? "") + "|" + (reason ?? "");
         if (key == _aiRoundLastKey)
         {
             return;
@@ -157,29 +172,35 @@ public static partial class SeqChapterTestUi
             _aiRoundPlayerAct2 = "";
             _aiRoundPetAct = "自动";
             _aiRoundNoPet = false;
+            _aiRoundByKey.Clear();
+            slot = AiRoundSlotFor(uid, idx, true);
         }
 
         var text = taken ? ShortAiRoundAct(action) : "自动";
         if (string.Equals(actor, "宠", StringComparison.Ordinal))
         {
-            if (taken || _aiRoundPetAct == "自动")
+            if (taken || slot.PetAct == "自动")
             {
-                _aiRoundPetAct = text;
+                slot.PetAct = text;
             }
         }
         else if (string.Equals(actor, "人物二动", StringComparison.Ordinal))
         {
-            _aiRoundNoPet = true;
-            if (taken || string.IsNullOrEmpty(_aiRoundPlayerAct2) || _aiRoundPlayerAct2 == "自动")
+            slot.NoPet = true;
+            if (taken || string.IsNullOrEmpty(slot.PlayerAct2) || slot.PlayerAct2 == "自动")
             {
-                _aiRoundPlayerAct2 = text;
+                slot.PlayerAct2 = text;
             }
         }
-        else if (taken || _aiRoundPlayerAct == "自动")
+        else if (taken || slot.PlayerAct == "自动")
         {
-            _aiRoundPlayerAct = text;
+            slot.PlayerAct = text;
         }
 
+        _aiRoundPlayerAct = slot.PlayerAct;
+        _aiRoundPlayerAct2 = slot.PlayerAct2;
+        _aiRoundPetAct = slot.PetAct;
+        _aiRoundNoPet = slot.NoPet;
         RewriteAiRoundBlock(turn);
 
         while (_aiRoundLines.Count > 180)
@@ -216,18 +237,6 @@ public static partial class SeqChapterTestUi
         _aiRoundLines.Add("——— 第" + (turn + 1) + "回合——");
         _aiRoundLines.Add("集火" + AiRoundFocusName());
 
-        var selfUid = "";
-        var selfIdx = -1;
-        try
-        {
-            selfUid = Convert.ToString(GetStaticMember("BattleDataHolder", "CurrentAccount") ?? "") ?? "";
-            selfIdx = Convert.ToInt32(GetStaticMember("BattleDataHolder", "battlePlayerIndex") ?? -1);
-        }
-        catch
-        {
-            selfUid = "";
-        }
-
         var shown = 0;
         var order = new List<int>();
         for (var i = 0; i < _superAiUnits.Count; i++)
@@ -248,11 +257,15 @@ public static partial class SeqChapterTestUi
         for (var n = 0; n < order.Count && shown < 5; n++)
         {
             var u = _superAiUnits[order[n]];
-            var self = (selfIdx >= 0 && u.Idx == selfIdx)
-                       || (!string.IsNullOrEmpty(selfUid)
-                           && string.Equals(u.Uid, selfUid, StringComparison.Ordinal));
-            var playerAct = self ? AiRoundSelfPlayerText() : "自动";
-            var petAct = self ? (_aiRoundNoPet ? "无" : _aiRoundPetAct) : "自动";
+            var uid = u.Uid ?? "";
+            if (string.IsNullOrEmpty(uid))
+            {
+                uid = FindUidByBattleIndex(u.Idx) ?? "";
+            }
+
+            var slot = AiRoundSlotFor(uid, u.Idx, false);
+            var playerAct = slot != null ? AiRoundSlotPlayerText(slot) : "自动";
+            var petAct = slot == null ? "自动" : (slot.NoPet ? "无" : slot.PetAct);
             var job = u.JobAncestry;
             if (string.IsNullOrEmpty(job))
             {
@@ -284,6 +297,82 @@ public static partial class SeqChapterTestUi
         }
 
         return _aiRoundPlayerAct + "/" + _aiRoundPlayerAct2;
+    }
+
+    private static string AiRoundSlotPlayerText(AiRoundSlot slot)
+    {
+        if (slot == null || string.IsNullOrEmpty(slot.PlayerAct2))
+        {
+            return slot == null ? "自动" : slot.PlayerAct;
+        }
+
+        return slot.PlayerAct + "/" + slot.PlayerAct2;
+    }
+
+    private static void AiRoundCurrentWho(out string uid, out int idx)
+    {
+        uid = "";
+        idx = -1;
+        try
+        {
+            uid = Convert.ToString(GetStaticMember("BattleDataHolder", "CurrentAccount") ?? "") ?? "";
+            idx = Convert.ToInt32(GetStaticMember("BattleDataHolder", "battlePlayerIndex") ?? -1);
+        }
+        catch
+        {
+            uid = "";
+            idx = -1;
+        }
+
+        SuperAiUnitSnap player;
+        SuperAiUnitSnap pet;
+        bool hasPlayer;
+        bool hasPet;
+        if (TryGetSuperAiSelfUnits(out player, out hasPlayer, out pet, out hasPet) && hasPlayer)
+        {
+            if (!string.IsNullOrEmpty(player.Uid))
+            {
+                uid = player.Uid;
+            }
+
+            idx = player.Idx;
+        }
+    }
+
+    private static AiRoundSlot AiRoundSlotFor(string uid, int idx, bool create)
+    {
+        AiRoundSlot slot = null;
+        if (!string.IsNullOrEmpty(uid))
+        {
+            _aiRoundByKey.TryGetValue(uid, out slot);
+        }
+
+        if (slot == null && idx >= 0)
+        {
+            _aiRoundByKey.TryGetValue("i:" + idx, out slot);
+        }
+
+        if (slot == null)
+        {
+            if (!create)
+            {
+                return null;
+            }
+
+            slot = new AiRoundSlot();
+        }
+
+        if (!string.IsNullOrEmpty(uid))
+        {
+            _aiRoundByKey[uid] = slot;
+        }
+
+        if (idx >= 0)
+        {
+            _aiRoundByKey["i:" + idx] = slot;
+        }
+
+        return slot;
     }
 
     private static string AiRoundFocusName()

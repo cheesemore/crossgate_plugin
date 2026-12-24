@@ -25,7 +25,7 @@ public static partial class SeqChapterTestUi
     private const int RelayKindLiftBatch = 6;
     private const int RelayKindPlaceBatch = 7;
     private const int RelayKindMp = 8;
-    private const int RelayMpLow = 50000;
+    private const int RelayMpLow = 60000;
     private const int RelayMaxTries = 3;
     /// <summary>存进超银后列表常慢半拍，多刷几次再认。</summary>
     private const int RelayBankFindTries = 6;

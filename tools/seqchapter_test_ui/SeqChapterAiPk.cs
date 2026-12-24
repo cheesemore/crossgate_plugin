@@ -19,6 +19,7 @@ public static partial class SeqChapterTestUi
     private const int PkSkillKarma = 1010;
     private const int PkSkillQiGong = 4;
     private const int PkSkillChaos = 48;
+    private const int PkSkillStone = 46;
     private const int PkJobArcher = 40;
     private const int PkJobSword = 10;
     private const int PkJobAxe = 20;
@@ -31,9 +32,11 @@ public static partial class SeqChapterTestUi
     private static int _superAiPkLogTurn = int.MinValue;
     private static string _superAiPkPosSig = "";
     private static bool _superAiPkPendingChaos;
+    private static int _superAiPkPendingPriestIdx = -1;
     private static readonly List<int> _superAiPkOrder = new List<int>();
     private static readonly Dictionary<string, int> _superAiPkChaosUsed =
         new Dictionary<string, int>(StringComparer.Ordinal);
+    private static readonly HashSet<int> _superAiPkPriestGuardClaimed = new HashSet<int>();
     private static readonly Random _superAiPkRng = new Random();
     private static readonly string[] PkPetPowerMagicNames =
     {
@@ -71,8 +74,10 @@ public static partial class SeqChapterTestUi
         _superAiPkLogTurn = int.MinValue;
         _superAiPkPosSig = "";
         _superAiPkPendingChaos = false;
+        _superAiPkPendingPriestIdx = -1;
         _superAiPkOrder.Clear();
         _superAiPkChaosUsed.Clear();
+        _superAiPkPriestGuardClaimed.Clear();
     }
 
     private static string SuppressSuperAiModesForPk()
@@ -154,9 +159,14 @@ public static partial class SeqChapterTestUi
 
     private static bool PkIsSwordAxeKnight(SuperAiUnitSnap u)
     {
-        return PkJobNameHas(u, PkJobSword, "剑士", "魔剑")
-               || PkJobNameHas(u, PkJobAxe, "战斧", null)
+        return PkIsSwordOrAxe(u)
                || PkJobNameHas(u, PkJobKnight, "骑士", "圣骑");
+    }
+
+    private static bool PkIsSwordOrAxe(SuperAiUnitSnap u)
+    {
+        return PkJobNameHas(u, PkJobSword, "剑士", "魔剑")
+               || PkJobNameHas(u, PkJobAxe, "战斧", null);
     }
 
     private static bool PkIsFighter(SuperAiUnitSnap u)
@@ -230,6 +240,7 @@ public static partial class SeqChapterTestUi
             _superAiPkOrderBattle = battle;
             _superAiPkOrder.Clear();
             _superAiPkChaosUsed.Clear();
+            _superAiPkPriestGuardClaimed.Clear();
             _superAiPkPosSig = "";
             _superAiPkLogBattle = int.MinValue;
             _superAiPkLogTurn = int.MinValue;
@@ -486,7 +497,142 @@ public static partial class SeqChapterTestUi
         }
 
         _superAiPkChaosUsed[uid] = PkChaosCount(uid) + 1;
-        WriteLog("AIPK 第1回合超强混乱已发出 uid尾" + TailUid(uid));
+        WriteLog("AIPK 第1回合控制已发出 uid尾" + TailUid(uid));
+    }
+
+    private static int PkLivingEnemyPlayerCount()
+    {
+        var n = 0;
+        for (var i = 0; i < _superAiUnits.Count; i++)
+        {
+            var u = _superAiUnits[i];
+            if (!u.Mine && u.IsPlayer && u.Hp > 0)
+            {
+                n++;
+            }
+        }
+
+        return n;
+    }
+
+    /// <summary>敌方只剩 1 个活人（不算宠），并且迅速果断打得到这个人。</summary>
+    private static bool TryPkSwiftOnLastEnemyPlayer(
+        SuperAiUnitSnap player, out string str, out string label)
+    {
+        str = "";
+        label = "";
+        if (PkLivingEnemyPlayerCount() != 1)
+        {
+            return false;
+        }
+
+        SuperAiUnitSnap target = default(SuperAiUnitSnap);
+        var found = false;
+        for (var i = 0; i < _superAiUnits.Count; i++)
+        {
+            var u = _superAiUnits[i];
+            if (!u.Mine && u.IsPlayer && u.Hp > 0)
+            {
+                target = u;
+                found = true;
+                break;
+            }
+        }
+
+        if (!found)
+        {
+            return false;
+        }
+
+        int skillIndex;
+        int techIndex;
+        int level;
+        int targetFlags;
+        string skillName;
+        var mp = ResolveSuperAiPlayerMp(player);
+        if (!TryResolveSuperAiPlayerSkillByIdOrName(
+                player.Uid, mp, PkSkillSwift, "迅速果断",
+                out skillIndex, out techIndex, out level, out skillName, out targetFlags))
+        {
+            return false;
+        }
+
+        if (!PkSkillCanHit(player.Idx, target, targetFlags))
+        {
+            return false;
+        }
+
+        var sendTarget = ToSuperAiBattleCmdTarget(targetFlags, target.Idx);
+        str = "S|" + SuperAiHex(skillIndex) + "|" + SuperAiHex(techIndex) + "|"
+              + SuperAiHex(sendTarget);
+        if (string.IsNullOrEmpty(skillName))
+        {
+            skillName = "迅速果断";
+        }
+
+        label = skillName + "L" + level + "→"
+                + FormatSuperAiCmdTargetLabel(targetFlags, sendTarget, target.Name, target.Idx);
+        return true;
+    }
+
+    /// <summary>攻击无效打给还没有该状态的传教。同一回合已排上的传教不再重复。</summary>
+    private static bool TryPkAtkInvalidOnPriest(
+        SuperAiUnitSnap player, out string str, out string label)
+    {
+        str = "";
+        label = "";
+        int skillIndex;
+        int techIndex;
+        int level;
+        int targetFlags;
+        string skillName;
+        var mp = ResolveSuperAiPlayerMp(player);
+        if (!TryResolveSuperAiPlayerSkillByIdOrName(
+                player.Uid, mp, SuperAiSkillIdAtkInvalid, "攻击无效",
+                out skillIndex, out techIndex, out level, out skillName, out targetFlags))
+        {
+            return false;
+        }
+
+        SuperAiUnitSnap priest = default(SuperAiUnitSnap);
+        var found = false;
+        for (var i = 0; i < _superAiUnits.Count; i++)
+        {
+            var u = _superAiUnits[i];
+            if (!u.Mine || !u.IsPlayer || u.Hp <= 0 || !IsSuperAiPriestJob(u))
+            {
+                continue;
+            }
+
+            if ((u.Bc & BcAtkInvalid) != 0 || _superAiPkPriestGuardClaimed.Contains(u.Idx))
+            {
+                continue;
+            }
+
+            if (!found || u.Idx < priest.Idx)
+            {
+                priest = u;
+                found = true;
+            }
+        }
+
+        if (!found)
+        {
+            return false;
+        }
+
+        var sendTarget = ToSuperAiBattleCmdTarget(targetFlags, priest.Idx);
+        str = "S|" + SuperAiHex(skillIndex) + "|" + SuperAiHex(techIndex) + "|"
+              + SuperAiHex(sendTarget);
+        if (string.IsNullOrEmpty(skillName))
+        {
+            skillName = "攻击无效";
+        }
+
+        label = skillName + "L" + level + "→"
+                + FormatSuperAiCmdTargetLabel(targetFlags, sendTarget, priest.Name, priest.Idx);
+        _superAiPkPendingPriestIdx = priest.Idx;
+        return true;
     }
 
     private static bool TryPkGuard(out string str, out string label)
@@ -560,6 +706,7 @@ public static partial class SeqChapterTestUi
         str = "";
         label = "";
         _superAiPkPendingChaos = false;
+        _superAiPkPendingPriestIdx = -1;
         RefreshSuperAiPkOrder();
         if (string.Equals(tag, "PlayerAuto2", StringComparison.Ordinal))
         {
@@ -623,12 +770,28 @@ public static partial class SeqChapterTestUi
 
         if (IsSuperAiSorcererJob(player))
         {
-            if (GetSuperAiBattleTurn() <= 0
-                && TryPkAttackSkill(player, PkSkillChaos, "超强混乱", out str, out label))
+            if (GetSuperAiBattleTurn() <= 0)
             {
-                _superAiPkPendingChaos = true;
-                _aiCmdReason = "第1回合超强混乱，第2回合起改补血";
-                return true;
+                if (TryPkAttackSkill(player, PkSkillChaos, "超强混乱", out str, out label))
+                {
+                    _superAiPkPendingChaos = true;
+                    _aiCmdReason = "第1回合超强混乱，第2回合起改补血";
+                    return true;
+                }
+
+                if (TryPkAttackSkill(player, PkSkillStone, "超强石化", out str, out label))
+                {
+                    _superAiPkPendingChaos = true;
+                    _aiCmdReason = "第1回合超强混乱放不出，改超强石化";
+                    return true;
+                }
+
+                if (TryPkAtkInvalidOnPriest(player, out str, out label))
+                {
+                    _superAiPkPendingChaos = true;
+                    _aiCmdReason = "混乱和石化都放不出，攻击无效给传教";
+                    return true;
+                }
             }
 
             return TryBuildPkSorcererHeal(player, out str, out label);
@@ -654,6 +817,13 @@ public static partial class SeqChapterTestUi
 
         if (PkIsSwordAxeKnight(player))
         {
+            if (PkIsSwordOrAxe(player)
+                && TryPkSwiftOnLastEnemyPlayer(player, out str, out label))
+            {
+                _aiCmdReason = "敌方只剩1个人，迅速果断打得到";
+                return true;
+            }
+
             if (TryPkAttackSkill(player, PkSkillChaseMoon, "追月", out str, out label))
             {
                 _aiCmdReason = "剑士/战斧/骑士，追月跟集火";
@@ -806,6 +976,7 @@ public static partial class SeqChapterTestUi
             {
                 WriteLog("AIPK HOOK FAIL " + tag + " " + str + " · " + label);
                 _superAiPkPendingChaos = false;
+                _superAiPkPendingPriestIdx = -1;
                 NoteAiRoundDecision(actor, false, label, "发包失败\n" + _aiCmdReason);
                 return false;
             }
@@ -814,6 +985,12 @@ public static partial class SeqChapterTestUi
             {
                 NotePkChaosSent(player.Uid);
                 _superAiPkPendingChaos = false;
+            }
+
+            if (_superAiPkPendingPriestIdx >= 0)
+            {
+                _superAiPkPriestGuardClaimed.Add(_superAiPkPendingPriestIdx);
+                _superAiPkPendingPriestIdx = -1;
             }
 
             WriteLog("AIPK HOOK " + tag + " " + str + " · " + label
@@ -825,6 +1002,7 @@ public static partial class SeqChapterTestUi
         catch (Exception ex)
         {
             _superAiPkPendingChaos = false;
+            _superAiPkPendingPriestIdx = -1;
             WriteLog("AIPK HOOK EX " + tag + ": " + RootMessage(ex));
             return false;
         }

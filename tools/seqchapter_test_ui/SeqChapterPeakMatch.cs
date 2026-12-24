@@ -46,6 +46,7 @@ public static partial class SeqChapterTestUi
     private static long _peakWarpSinceMs;
     private static int _peakReturnTries;
     private static bool _peakSawMatching;
+    private static long _peakWeekWaitSinceMs;
 
     /// <summary>中控「自动匹配巅峰赛」。成功以「已启动」开头。</summary>
     public static string TryStartPeakMatchFromControl()
@@ -133,6 +134,7 @@ public static partial class SeqChapterTestUi
         _peakReturnSinceMs = 0;
         _peakWarpSinceMs = 0;
         _peakReturnTries = 0;
+        _peakWeekWaitSinceMs = 0;
         if (IsInBattleNow())
         {
             _peakPhase = PeakInBattle;
@@ -515,8 +517,38 @@ public static partial class SeqChapterTestUi
                     _peakPhase = PeakTalk;
                     _peakLastLookMs = 0;
                     _peakTalkSinceMs = 0;
+                    _peakWeekWaitSinceMs = 0;
                     _peakNote = "面板已关，重新对话";
                     break;
+                }
+
+                int weekUsed;
+                int weekMax;
+                if (!PeakReadWeek(out weekUsed, out weekMax))
+                {
+                    if (_peakWeekWaitSinceMs == 0)
+                    {
+                        _peakWeekWaitSinceMs = now;
+                    }
+
+                    if (now - _peakWeekWaitSinceMs >= PeakTalkGiveUpMs)
+                    {
+                        PeakFailAttempt("没读到本周场次");
+                        return;
+                    }
+
+                    _peakNote = "等本周场次";
+                    break;
+                }
+
+                _peakWeekWaitSinceMs = 0;
+                var weekLine = "本周场次 " + weekUsed + "/" + weekMax;
+                Tip(weekLine);
+                WriteLog("peak-match " + weekLine);
+                if (weekUsed >= weekMax)
+                {
+                    StopPeakMatch(weekLine + "，已打满");
+                    return;
                 }
 
                 _peakSawMatching = false;
@@ -629,6 +661,36 @@ public static partial class SeqChapterTestUi
 
         why = "不在20:01-21:55（现" + t.ToString("HH:mm") + "）";
         return false;
+    }
+
+    /// <summary>面板 m_Info.WeekCnt / WeekMax，界面上就是本周场次 X/Y。</summary>
+    private static bool PeakReadWeek(out int used, out int max)
+    {
+        used = 0;
+        max = 0;
+        try
+        {
+            var panel = GetUiPanel(PeakPanelName);
+            if (panel == null)
+            {
+                return false;
+            }
+
+            var info = GetMember(panel, "m_Info");
+            if (info == null)
+            {
+                return false;
+            }
+
+            used = Math.Max(0, Convert.ToInt32(GetMember(info, "WeekCnt") ?? 0));
+            max = Convert.ToInt32(GetMember(info, "WeekMax") ?? 0);
+            return max > 0;
+        }
+        catch (Exception ex)
+        {
+            WriteLog("peak week EX " + RootMessage(ex));
+            return false;
+        }
     }
 
     private static bool PeakPanelOpen()

@@ -105,7 +105,13 @@ public static partial class SeqChapterTestUi
             sb.Append("\n血条比属性血更低的，按血条算缺口");
         }
 
-        if (!best.Ok || best.Score <= 0)
+        if ((!best.Ok || best.Score <= 0) && super && superOpt.Ok && PriestAllLivingFull())
+        {
+            best = superOpt;
+            bestKind = "超强补血";
+            sb.Append("\n全员满血，默认超强补血");
+        }
+        else if (!best.Ok || best.Score <= 0)
         {
             sb.Append("\n没有人需要补，或三种都放不出");
             _aiCmdReason = sb.ToString();
@@ -413,6 +419,33 @@ public static partial class SeqChapterTestUi
         }
 
         return false;
+    }
+
+    private static bool PriestAllLivingFull()
+    {
+        var any = false;
+        for (var i = 0; i < _superAiUnits.Count; i++)
+        {
+            var u = _superAiUnits[i];
+            if (!u.Mine || u.Hp <= 0)
+            {
+                continue;
+            }
+
+            any = true;
+            if (u.MaxHp <= 0)
+            {
+                return false;
+            }
+
+            bool usedBar;
+            if (PriestEffectiveHp(u, out usedBar) < u.MaxHp)
+            {
+                return false;
+            }
+        }
+
+        return any;
     }
 
     private static int PriestEffectiveHp(SuperAiUnitSnap u, out bool usedBar)
